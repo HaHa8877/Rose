@@ -1,4 +1,4 @@
-# cslol-bridge —— 让 Rose 在国服（腾讯 ACE）真正换肤
+﻿# cslol-bridge —— 让 Rose 在国服（腾讯 ACE）真正换肤
 
 Rose 原版的对局注入走：
 
@@ -32,9 +32,9 @@ ltk_patcher_dll::entry: failed to install integrity hook
 |---|---|
 | `injector/RoseCslolInjector.cs` | 注入器源码：overlay 构建、runoverlay、音效修复、`http://127.0.0.1:47312` 推送服务 |
 | `injector/rose_shim.cs` | 替换 `ltk_launcher.exe` 的 shim：静默拉起注入器后立刻返回 |
-| `build/build-injector.ps1` | 编译 shim + 注入器 |
-| `build/build-msi.ps1` | 用 WiX 打 MSI 安装包（微软 Windows Installer） |
-| `installer/Product.wxs` | WiX 工程文件 |
+| `tools/build-injector.ps1` | 编译 shim + 注入器 |
+| `tools/build-msi.ps1` | 用 WiX 打 MSI 安装包（微软 Windows Installer） |
+| `msi/Product.wxs` | WiX 工程文件 |
 | `docs/使用与更新手册.md` | 安装、日常使用、五种更新场景、排障 |
 
 ## 快速开始

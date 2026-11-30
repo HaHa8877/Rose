@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Rose 换肤版 —— WiX 安装工程
+  由 build/build-msi.ps1 调用，需要的预处理器变量：
+    var.StageDir   = 待打包的 Rose 目录（已包含改版 shim / 注入器）
+    var.IconFile   = Rose.exe 图标
+    var.LicenseRtf = 许可协议
+    var.BannerBmp / var.DialogBmp = 安装向导图片
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="Rose 换肤版"
+           Language="2052"
+           Version="$(var.ProductVersion)"
+           Manufacturer="Rose 换肤版"
+           UpgradeCode="7C1F5A64-9B2E-4D31-8C5A-2E4B6D8F1A37">
+
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Platform="x64"
+             Description="Rose + 改版 cslol 注入内核（国服 ACE 可用）"
+             Comments="Rose skin switcher with cslol injection bridge" />
+
+    <MajorUpgrade DowngradeErrorMessage="已安装更高版本的 Rose 换肤版，请先卸载。" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="mszip" />
+
+    <Icon Id="RoseIcon" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="RoseIcon" />
+
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+    <SetDirectory Id="INSTALLDIR" Value="[ProgramFiles64Folder]Rose" />
+
+    <UIRef Id="WixUI_InstallDir" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.BannerBmp)" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.DialogBmp)" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Rose" />
+      </Directory>
+      <Directory Id="DesktopFolder" />
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="A1B2C3D4-2222-4A2B-9C8D-000000000002">
+        <Shortcut Id="DesktopRoseShortcut"
+                  Name="Rose 换肤版"
+                  Description="Rose 换肤版"
+                  Target="[INSTALLDIR]Rose.exe"
+                  WorkingDirectory="INSTALLDIR"
+                  Icon="RoseIcon" />
+        <RegistryValue Root="HKCU" Key="Software\RoseSkinEdition" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="A1B2C3D4-3333-4A2B-9C8D-000000000003">
+        <Shortcut Id="StartRoseShortcut"
+                  Name="Rose 换肤版"
+                  Description="Rose 换肤版"
+                  Target="[INSTALLDIR]Rose.exe"
+                  WorkingDirectory="INSTALLDIR"
+                  Icon="RoseIcon" />
+        <RemoveFolder Id="RemoveStartMenuDir" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\RoseSkinEdition" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="MainFeature" Title="Rose 换肤版" Level="1">
+      <ComponentGroupRef Id="RoseFiles" />
+      <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Product>
+</Wix>
