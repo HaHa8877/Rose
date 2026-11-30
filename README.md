@@ -95,3 +95,23 @@ Rose is not endorsed by or affiliated with Riot Games. Riot Games and all relate
 **Rose** · *League, unlocked.*
 
 </div>
+
+---
+
+## 国服（腾讯 ACE）可用分支：`cslol-bridge`
+
+上游 Rose 的对局注入依赖 LTK 的 `ltk_patcher_dll.dll`，它需要在游戏 exe 的 `.rdata` 段里扫描 openssl 特征来安装"完整性 hook"。国服 ACE 把游戏 PE 的所有段改名成 `.ace`，因此必然失败：
+
+```
+ltk_patcher_dll::hooks::trust::imp: ossl: .rdata section not found
+ltk_patcher_dll::entry: failed to install integrity hook
+```
+
+结果就是 wad 全部回退原文件 —— 换肤静默失效，界面也不报错。
+
+本分支把注入腿换成 cslol 内核（劫持 `CreateFileA` 重定向 wad，不碰代码段），皮肤库、皮肤选择、Pengu 客户端 UI 全部沿用 Rose 自己的：
+
+- 源码与构建脚本：见 [`cslol-bridge/`](cslol-bridge/)
+- 中文手册：见 [`cslol-bridge/docs/使用与更新手册.md`](cslol-bridge/docs/使用与更新手册.md)
+- 安装包：使用 WiX 生成 MSI（`cslol-bridge/build/build-msi.ps1`）
+
