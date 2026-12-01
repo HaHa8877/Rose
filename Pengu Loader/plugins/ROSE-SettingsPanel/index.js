@@ -5492,7 +5492,7 @@
           return {
             title: t('Rose bridge files are missing'),
             details: [
-              t('What it means: Rose needs ltk_launcher.exe and LeagueToolFlop.dll in its tools folder to drive LTK Manager.'),
+              t('What it means: Rose needs RoseCslol.exe in its rose-cslol folder to inject skins.'),
               t("Fix: reinstall Rose (the files are part of every install). If an antivirus removed them, restore the files or add Rose's folder to its exclusions, then restart Rose."),
             ],
           };
@@ -5562,7 +5562,7 @@
             title: t('LTK Manager is not installed'),
             details: [
               t('What it means: Rose applies skins through LTK Manager, which was not found on this PC.'),
-              t("Fix: install LTK Manager, or set ltkManagerPath in Rose's config.ini to its ltk-manager.exe, then restart Rose."),
+              t("Fix: check that RoseCslol.exe is still in Rose's _internal\rose-cslol folder, then restart Rose."),
             ],
           };
         }
@@ -5622,7 +5622,7 @@
           // Why it failed (ltk_failure_cause in overlay_manager.py): what to
           // do depends on it
           const fixes = {
-            start: () => t("Fix: Rose could not start the LTK patcher. Check that ltk_launcher.exe and LeagueToolFlop.dll are still in Rose's tools folder: an antivirus may have removed them."),
+            start: () => t("Fix: Rose could not start the skin injector. Check that RoseCslol.exe is still in Rose's _internal\rose-cslol folder: an antivirus may have removed it."),
             inject: () => t("Fix: Rose's launcher started LTK Manager but could not get into it. With err=5 (access denied) above, Windows or an antivirus refused it: add Rose's folder to your antivirus exclusions, update Rose, then retry. If Rose runs as administrator through another Windows account than the one you are signed in with, make your own account an administrator instead."),
             launcher_admin: () => t('Fix: Windows refused to start Rose\'s ltk_launcher.exe because it is set to run as administrator, so LTK Manager did not start under explorer.exe. Rose takes that setting off before it starts LTK Manager: retry the next game. If it happens again, untick "Run this program as an administrator" in the Compatibility tab of the Properties of ltk_launcher.exe, in Rose\'s _internal\\injection\\tools folder (also under "Change settings for all users"), then restart Rose.'),
             running: () => t('Fix: close LTK Manager (also from the system tray), then retry. Rose starts it with its bridge and closes it again after the game.'),
@@ -5652,7 +5652,7 @@
             details: [
               detail ? t('What happened: {detail}', { detail }) : t('What happened: the LTK patcher reported an error.'),
               fix ? fix() : t('Fix: retry the next game. If it fails every game, report it with your Rose logs.'),
-              t("Details are in ltk_api.log and ltk_launcher.log, in the ltk folder of Rose's logs (Rose's tray icon > Open Logs folder)."),
+              t("Details are in injector.log, in Rose's cslol-bridge folder."),
             ],
           };
         }

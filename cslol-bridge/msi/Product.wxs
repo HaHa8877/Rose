@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="UTF-8"?>
+﻿<?xml version="1.0" encoding="UTF-8"?>
 <!--
   Rose 换肤版 —— WiX 安装工程
   由 build/build-msi.ps1 调用，需要的预处理器变量：
@@ -22,14 +22,14 @@
              Description="Rose + 改版 cslol 注入内核（国服 ACE 可用）"
              Comments="Rose skin switcher with cslol injection bridge" />
 
-    <MajorUpgrade DowngradeErrorMessage="已安装更高版本的 Rose 换肤版，请先卸载。" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="已安装更高版本的 Rose 换肤版，请先卸载。" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="mszip" />
 
     <Icon Id="RoseIcon" SourceFile="$(var.IconFile)" />
     <Property Id="ARPPRODUCTICON" Value="RoseIcon" />
 
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
-    <SetDirectory Id="INSTALLDIR" Value="[ProgramFiles64Folder]Rose" />
+    <!-- 不 SetDirectory：会覆盖命令行 INSTALLDIR= 与向导自选目录；默认值由 Directory@INSTALLDIR 提供 -->
 
     <UIRef Id="WixUI_InstallDir" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
@@ -74,5 +74,18 @@
       <ComponentRef Id="DesktopShortcut" />
       <ComponentRef Id="StartMenuShortcut" />
     </Feature>
+
+    <!-- 打包时只有 _internal\rose-cslol\hashes.game.txt 一份（233 MB）。
+         Rose 的启动检查还要 _internal\injection\tools\hashes.game.txt，安装后建硬链接，
+         既不重复占体积，也不影响任何一方读取。 -->
+    <CustomAction Id="LinkHashes"
+                  Directory="INSTALLDIR"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore"
+                  ExeCommand="cmd.exe /c if not exist &quot;[INSTALLDIR]_internal\injection\tools\hashes.game.txt&quot; mklink /H &quot;[INSTALLDIR]_internal\injection\tools\hashes.game.txt&quot; &quot;[INSTALLDIR]_internal\rose-cslol\hashes.game.txt&quot; &amp; icacls &quot;[INSTALLDIR]_internal\injection\tools\hashes.game.txt&quot; /grant *S-1-5-32-545:M &gt;nul" />
+    <InstallExecuteSequence>
+      <Custom Action="LinkHashes" After="InstallFiles">NOT Installed AND NOT REMOVE</Custom>
+    </InstallExecuteSequence>
   </Product>
 </Wix>

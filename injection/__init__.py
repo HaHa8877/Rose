@@ -15,7 +15,7 @@ from .config.config_manager import ConfigManager
 from .config.threshold_manager import ThresholdManager
 from .mods.mod_manager import ModManager
 from .mods.zip_resolver import ZipResolver
-from .overlay.overlay_manager import OverlayManager
+from .overlay.cslol_manager import CslolOverlayManager
 from .overlay.process_manager import ProcessManager
 from .tools.tools_manager import ToolsManager
 
@@ -27,7 +27,7 @@ __all__ = [
     'ThresholdManager',
     'ModManager',
     'ZipResolver',
-    'OverlayManager',
+    'CslolOverlayManager',
     'ProcessManager',
     'ToolsManager',
 ]

@@ -351,70 +351,13 @@ class LtfHost:
         would use this session reports it itself). *cancelled* ends the wait
         for a starting LTK Manager early.
         """
-        self.last_failure_reason = None
-        tools_manager = ToolsManager(self.tools_dir)
+        self.last_failure_reason = MissingComponent.LTK_MANAGER
+        # The LTK Manager leg is gone: this build injects through the cslol
+        # bridge (injection/overlay/cslol_manager.py), which needs no external
+        # tool, no bridge DLL and no install detection at all.
+        log.warning("[INJECT] LTF/LTK session requested but the cslol bridge handles injection")
+        return None
 
-        launcher = tools_manager.detect_ltf_launcher()
-        if launcher is None:
-            self.last_failure_reason = MissingComponent.LTF_BRIDGE
-            log.error(f"[INJECT] Missing LTF bridge in {self.tools_dir}: {LTF_LAUNCHER} + {LTF_BRIDGE_DLL}")
-            if report:
-                report_issue(
-                    "LTF_MISSING",
-                    "error",
-                    "Injection failed: Rose's LTF bridge files are missing.",
-                    details={"missing": f"{LTF_LAUNCHER} + {LTF_BRIDGE_DLL}"},
-                    hint="Reinstall Rose, or restore ltk_launcher.exe and LeagueToolFlop.dll "
-                         "from your antivirus quarantine, then restart Rose.",
-                )
-            return None
-        # Found: an earlier session's report of them missing is stale
-        resolve_issue("LTF_MISSING", "LTF bridge files are missing")
-
-        manager = tools_manager.detect_ltk_manager()
-        if manager is None:
-            self.last_failure_reason = MissingComponent.LTK_MANAGER
-            log.error("[INJECT] LTK Manager is not installed")
-            if report:
-                report_issue(
-                    "LTK_MANAGER_MISSING",
-                    "error",
-                    "Injection failed: LTK Manager is not installed.",
-                    hint="Install LTK Manager, or set ltkManagerPath in config.ini to its "
-                         "ltk-manager.exe, then retry.",
-                )
-            return None
-        resolve_issue("LTK_MANAGER_MISSING", "LTK Manager is not installed")
-
-        # LTK Manager set to run as administrator: Windows refuses to start it
-        # as the desktop user (error 740), which Rose's bridge cannot work with
-        try:
-            from utils.system.windows_account import check_ltk_settings
-            check_ltk_settings()
-        except Exception as e:
-            log.debug(f"[INJECT] Could not check LTK Manager's compatibility settings: {e}")
-        # Rose's own launcher set to run as administrator: Windows refuses the
-        # copy of it that gives LTK Manager explorer.exe as its parent (error
-        # 740), and the patcher refuses the overlay. Rose takes that off itself
-        try:
-            from utils.system.windows_account import check_launcher_settings
-            check_launcher_settings()
-        except Exception as e:
-            log.debug(f"[INJECT] Could not check the launcher's compatibility settings: {e}")
-
-        bridge, launched = self._connect_bridge(launcher, manager, report, cancelled)
-        if bridge is None:
-            return None
-
-        session = LtfSession(
-            bridge,
-            launched,
-            saved_mod_ids=manifest_ltk_ids(self.saved_mods_dir()),
-            start_log_tail=LtkLogTail(LtkLogTail.log_dir()),
-        )
-        self._ready_library(session)
-        shutil.rmtree(self.staging_root(), ignore_errors=True)
-        return session
 
     def _ready_library(self, session: LtfSession) -> None:
         """Ready LTK Manager's library before the session's first install (an

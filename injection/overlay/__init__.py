@@ -5,11 +5,11 @@ Overlay package
 Handles overlay creation and process management
 """
 
-from .overlay_manager import OverlayManager
+from .cslol_manager import CslolOverlayManager
 from .process_manager import ProcessManager
 
 __all__ = [
-    'OverlayManager',
+    'CslolOverlayManager',
     'ProcessManager',
 ]
 

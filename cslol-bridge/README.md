@@ -1,4 +1,4 @@
-﻿# cslol-bridge —— 让 Rose 在国服（腾讯 ACE）真正换肤
+# cslol-bridge —— 让 Rose 在国服（腾讯 ACE）真正换肤
 
 Rose 原版的对局注入走：
 
@@ -34,20 +34,52 @@ ltk_patcher_dll::entry: failed to install integrity hook
 | `injector/rose_shim.cs` | 替换 `ltk_launcher.exe` 的 shim：静默拉起注入器后立刻返回 |
 | `tools/build-injector.ps1` | 编译 shim + 注入器 |
 | `tools/build-msi.ps1` | 用 WiX 打 MSI 安装包（微软 Windows Installer） |
+| `setup/build-inno.ps1` + `setup/rose-inno.iss` | **推荐**：用 Inno Setup 7 打单文件 setup.exe（53 MB，安装/卸载最快） |
+| `setup/build-setup.ps1` | 备选：用 WiX Burn 打单文件 setup.exe（内嵌 MSI，66 MB） |
+| `setup/Bundle.wxs` | Burn 工程文件（许可协议、`InstallDir=` 参数） |
 | `msi/Product.wxs` | WiX 工程文件 |
 | `docs/使用与更新手册.md` | 安装、日常使用、五种更新场景、排障 |
 
 ## 快速开始
 
 ```powershell
-# 1. 编译（需要 .NET Framework 4 自带的 csc.exe，无需 VS）
-.\build\build-injector.ps1 -RoseRoot "D:\cslol\Rose"
+# 1. 编译注入器 + shim（需要 .NET Framework 4 自带的 csc.exe，无需 VS）
+.\tools\build-injector.ps1 -RoseRoot "D:\cslol\Rose"
 
-# 2. 打 MSI（需要 WiX 3.11 工具集）
-.\build\build-msi.ps1 -RoseRoot "D:\cslol\Rose" -WixBin "D:\cslol\_wix\bin"
+# 2A. 推荐：Inno Setup 7 出单文件 setup.exe（安装/卸载最干净，53 MB）
+.\setup\build-inno.ps1 -SrcRoot "D:\cslol\Rose" -Version 1.5.10 -OutDir "D:\cslol\_pack"
+
+# 2B. 只要 MSI（需要 WiX 3.11 工具集）
+.\tools\build-msi.ps1 -RoseRoot "D:\cslol\Rose" -WixBin "D:\cslol\_wix\bin"
+
+# 2C. 只要 WiX Burn 版 setup.exe（内嵌上面的 MSI，66 MB）
+.\setup\build-setup.ps1 -RoseRoot "D:\cslol\Rose" -WixBin "D:\cslol\_wix\bin" `
+    -Version 1.5.10.0 -OutFile "D:\cslol\_pack\Rose换肤版-1.5.10-setup.exe"
 ```
 
-产物：`Rose换肤版-<版本>-x64.msi`。
+产物：`Rose换肤版-<版本>-setup.exe`（双击即可安装，含许可协议与安装目录选择）或 `Rose换肤版-<版本>-x64.msi`。
+
+Inno Setup 版行为（`setup/rose-inno.iss`）：
+
+- 需要管理员权限（`PrivilegesRequired=admin`），但允许在命令行或安装向导里选"仅为我安装"（`/CURRENTUSER`）；
+- 安装向导默认目录 `{autopf}\Rose`，可自选；默认创建桌面与开始菜单快捷方式；
+- 支持中文/英文安装界面（`ChineseSimplified.isl` + `Default.isl`）；
+- 卸载只删安装目录内的 `_internal\{logs,overlay,ltf_staging}` 与硬链接，**保留 `%LOCALAPPDATA%\Rose`**（皮肤库、历史记录、注入器日志）。
+
+### setup.exe 会做什么
+
+- 暂存阶段就剔除 `*.py` / `*.cs` / `*.log` / `*test*` / `selftest.ps1` / `*.bak*` 等开发与测试文件，暂存后还有一道自检，发现残留就直接中止打包；
+- `hashes.game.txt`（233 MB）在安装包里只存一份，安装时用硬链接补出 `_internal\injection\tools\` 那份，并给 `Users` 授予修改权限（Rose 自己会在启动时更新它）；
+- 安装完成后快捷方式指向 `Rose.exe`，首次运行会在选人阶段弹一次 UAC ——那是注入器 `RoseCslol.exe` 在提权（游戏是提权启动的，不提权注入不进去）。
+
+### 不再依赖 LTK Manager
+
+Rose 原本的注入腿（`ltk_launcher.exe → LTK Manager → ltk_patcher_dll`）在本分支里整条删掉了：
+
+- 启动时不再检测 `ltk_launcher.exe` / `LeagueToolFlop.dll` / `ltk-manager.exe`，也不再弹"LTK Manager Missing"；
+- 不再读取 LTK Manager 的安装目录、兼容性设置、管理员状态，不再在日志里报 `[ACCOUNT] LTK Manager can't apply skins`；
+- `LtfHost.start()` / `check_ltk_settings()` / `check_launcher_settings()` / `check_league_client()` / `sync_saved_mods()` 全部改成空实现；
+- 注入改由 `injection/overlay/cslol_manager.py` 的 `CslolOverlayManager` 负责：`mk_run_overlay()` 拉起 `RoseCslol.exe`（`ShellExecuteW runas` 自提权，失败再退回普通进程）并等到对局结束。
 
 ## 运行链路
 

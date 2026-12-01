@@ -255,53 +255,12 @@ HINTS = {
 
 
 def check_windows_account() -> Optional[ShellAccount]:
-    """Warn (log and Troubleshooting) when Windows runs every program as
-    administrator: LTK Manager would then refuse to apply any skin."""
-    account = shell_account()
-    if account is None or not account.elevated:
-        return account
-    from utils.core.issue_reporter import report_issue
-    message = MESSAGES[account.reason]
-    log.warning(f"[ACCOUNT] {message} (built-in Administrator: {account.builtin_administrator}, "
-                f"UAC off: {account.uac_disabled})")
-    report_issue(
-        REPORT_CODE,
-        "error",
-        message,
-        details={"reason": account.reason},
-        hint=HINTS[account.reason],
-    )
-    return account
-
-
-# League started with "Run as administrator" (or from an elevated Riot Client):
-# LTK Manager's own check only reads the compatibility settings, so its
-# patcher starts, never attaches to the game, and no error shows (#431)
-LEAGUE_REPORT_CODE = "LEAGUE_ELEVATED"
-LEAGUE_MESSAGE = "LTK Manager can't apply skins: the League client runs as administrator."
-LEAGUE_HINT = (
-    "Close League and the Riot Client completely (also from the system tray), then start the Riot Client "
-    "normally, not with \"Run as administrator\". If it still starts as administrator, untick \"Run this "
-    "program as an administrator\" in the Compatibility tab of the Properties of RiotClientServices.exe, "
-    "LeagueClient.exe and League of Legends.exe (also under \"Change settings for all users\")."
-)
-
-
-# Windows' compatibility settings ("Run this program as an administrator"):
-# one value per program, named by its path, in the user's hive and in the
-# machine's ("Change settings for all users")
-COMPAT_LAYERS_KEY = r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers"
-# LTK Manager refuses every patcher start while any program whose file name
-# starts with these has a RUNASADMIN layer, wherever it is (also a copy from an
-# older install): ltk-manager-runtime diagnostics/compat_flags.rs (#430)
-RUN_AS_ADMIN_PREFIXES = ("League", "Riot")
-LEAGUE_SETTING_MESSAGE = "LTK Manager can't apply skins: League is set to run as administrator"
-LEAGUE_SETTING_HINT = (
-    "Untick \"Run this program as an administrator\" in the Compatibility tab of the Properties of each "
-    "program listed (for one marked \"all users\", under \"Change settings for all users\"), then restart "
-    "League. For a program that no longer exists, delete its value under "
-    f"HKEY_CURRENT_USER (or HKEY_LOCAL_MACHINE for \"all users\")\\{COMPAT_LAYERS_KEY} with regedit."
-)
+    """No-op: the LTK elevation warnings are gone with the LTK injection leg.
+    Returns the shell account for callers that only need it as data."""
+    try:
+        return shell_account()
+    except Exception:  # a diagnostic must never stop Rose
+        return None
 
 
 def league_run_as_admin_entries() -> List[Tuple[str, str]]:
@@ -331,44 +290,9 @@ def ltk_run_as_admin_entries() -> List[Tuple[str, str]]:
 
 
 def check_ltk_settings() -> bool:
-    """Warn when LTK Manager's programs are set to run as administrator,
-    naming them; clear the warning once none is. Returns whether any is."""
-    from utils.core.issue_reporter import remove_issues, report_issue
-    try:
-        entries = ltk_run_as_admin_entries()
-    except Exception as e:  # a diagnostic must never stop Rose
-        log.debug(f"[ACCOUNT] Could not read the compatibility settings: {e}")
-        return False
-    if not entries:
-        remove_issues(lambda line, fix: LTK_SETTING_MESSAGE in line)
-        return False
-    programs = ", ".join(path + (" [all users]" if hive == "HKLM" else "") for hive, path in entries)
-    message = f"{LTK_SETTING_MESSAGE} ({programs})."
-    log.warning(f"[ACCOUNT] {message}")
-    report_issue(LTK_REPORT_CODE, "error", message, details={"programs": programs}, hint=LTK_SETTING_HINT,
-                 dedupe_window_s=600.0)
-    return True
-
-
-# Rose's own launcher set to run as administrator. The elevated launcher
-# starts a copy of itself with the desktop user's token, which gives LTK
-# Manager explorer.exe as its parent; with that setting, Windows refuses the
-# copy (error 740), LTK Manager starts as the launcher's child, and its
-# patcher refuses the overlay (VRF00000007). The setting is on Rose's own
-# program, so Rose takes it off rather than asking the user to. Only that
-# layer goes: any other one on the program (Windows 8 mode...) stays
-LAUNCHER_PROGRAMS = ("ltk_launcher.exe",)
-LAUNCHER_REPORT_CODE = "LAUNCHER_ELEVATED"
-LAUNCHER_SETTING_MESSAGE = "LTK Manager can't apply skins: Rose's ltk_launcher.exe is set to run as administrator"
-LAUNCHER_SETTING_HINT = (
-    "Rose could not take that setting off by itself. Untick \"Run this program as an administrator\" in the "
-    "Compatibility tab of the Properties of ltk_launcher.exe, in Rose's _internal\\injection\\tools folder (for "
-    "one marked \"all users\", under \"Change settings for all users\"), then restart Rose. For a program that "
-    "no longer exists, delete its value under HKEY_CURRENT_USER (or HKEY_LOCAL_MACHINE for \"all users\")"
-    f"\\{COMPAT_LAYERS_KEY} with regedit."
-)
-RUN_AS_ADMIN_LAYER = "RUNASADMIN"
-
+    """No-op: this build ships no LTK Manager, so there is no compatibility
+    setting to read and nothing to warn about. Kept for import compatibility."""
+    return False
 
 def without_run_as_admin(value: str) -> Optional[str]:
     """A compatibility setting's value without its RUNASADMIN layer, or None
@@ -438,28 +362,9 @@ def clear_launcher_run_as_admin() -> Tuple[List[Tuple[str, str]], List[Tuple[str
 
 
 def check_launcher_settings() -> bool:
-    """Take "Run as administrator" off Rose's own ltk_launcher.exe; warn (log
-    and Troubleshooting) about any such setting Rose could not take off, and
-    clear the warning once none is left. Returns whether one is still set."""
-    from utils.core.issue_reporter import remove_issues, report_issue
-    try:
-        cleared, left = clear_launcher_run_as_admin()
-    except Exception as e:  # a diagnostic must never stop Rose
-        log.debug(f"[ACCOUNT] Could not read the compatibility settings: {e}")
-        return False
-    for hive, path in cleared:
-        log.info(f"[ACCOUNT] Took \"Run as administrator\" off {path} ({hive}): Windows refused to start it "
-                 "for the desktop user, so LTK Manager could not get explorer.exe as its parent")
-    if not left:
-        remove_issues(lambda line, fix: LAUNCHER_SETTING_MESSAGE in line)
-        return False
-    programs = ", ".join(path + (" [all users]" if hive == "HKLM" else "") for hive, path in left)
-    message = f"{LAUNCHER_SETTING_MESSAGE} ({programs})."
-    log.warning(f"[ACCOUNT] {message}")
-    report_issue(LAUNCHER_REPORT_CODE, "error", message, details={"programs": programs}, hint=LAUNCHER_SETTING_HINT,
-                 dedupe_window_s=600.0)
-    return True
-
+    """No-op: this build does not drive ltk_launcher.exe for injection, so
+    there is no compatibility setting to read and nothing to warn about."""
+    return False
 
 def _run_as_admin_entries(matches) -> List[Tuple[str, str]]:
     """(hive, program path) of every program whose file name *matches* and
@@ -507,24 +412,8 @@ def _check_league_settings() -> bool:
 
 
 def check_league_client(pid: int) -> Optional[bool]:
-    """Warn (log and Troubleshooting) when League is set to run as
-    administrator (LTK Manager refuses to patch then), or when the League
-    client runs as administrator although Windows does not run every program
-    so (LTK Manager's patcher, unelevated, can't reach the game it starts).
-    Each warning goes away once it no longer applies. Returns whether League
-    runs or is set to run as administrator (None when that can't be told)."""
-    if _check_league_settings():
-        return True  # it also elevates the client: the setting is what to fix
-    elevated = process_elevated(pid)
-    if elevated is None:
-        return None
-    from utils.core.issue_reporter import remove_issues, report_issue
-    if not elevated:
-        remove_issues(lambda line, fix: LEAGUE_MESSAGE in line)
-        return False
-    shell = shell_account()
-    if shell is not None and shell.elevated:
-        return True  # every program runs as administrator: the startup check says so
-    log.warning(f"[ACCOUNT] {LEAGUE_MESSAGE} (pid {pid})")
-    report_issue(LEAGUE_REPORT_CODE, "error", LEAGUE_MESSAGE, details={"pid": pid}, hint=LEAGUE_HINT)
-    return True
+    """No-op: the cslol bridge injects into an elevated League happily, so
+    whether the client runs as administrator is not Rose's problem anymore.
+    Returns None ("could not tell"), which callers already tolerate."""
+    return None
+

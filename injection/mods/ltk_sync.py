@@ -40,55 +40,15 @@ class SyncReport:
 
 def sync_saved_mods(storage: Optional[ModStorageService] = None, *,
                     only_if_changed: bool) -> Optional[SyncReport]:
-    """Bring every saved mod's manifest in line with LTK Manager's index.
-    *only_if_changed* skips it while the index is the one this Rose's last
-    sync read.
-
-    The manifests are read before the index: a mod added meanwhile is in LTK
-    Manager's index before its manifest names it, so it is never taken for
-    one LTK Manager lost. None when the sync did not run: another one is
-    running, the index did not change, or it cannot be read.
-    """
-    global _last_synced_index_mtime
-    if not _ONE_SYNC_AT_A_TIME.acquire(blocking=False):
-        log.debug("[MODS] A sync with LTK Manager's library is running already")
-        return None
-    try:
-        mtime = library_index_mtime()
-        if only_if_changed and mtime is not None and mtime == _last_synced_index_mtime:
-            log.debug("[MODS] LTK Manager's library did not change since the last sync")
-            return None
-        storage = storage or ModStorageService()
-        held = [mod for mod in ltk_library_mods(storage.mods_root) if mod.ltk_id]
-        index = read_library_index()
-        if index is None:
-            log.debug("[MODS] LTK Manager's library index cannot be read now: the saved mods are left as they are")
-            return None
-        report = SyncReport()
-        for mod in held:
-            _sync_mod(storage, mod, index.get(mod.ltk_id), report)
-        if mtime is not None:
-            _last_synced_index_mtime = mtime
-        if report:
-            log.info(f"[MODS] Synced the saved mods with LTK Manager's library: {len(report.gone_from_library)} missing, "
-                     f"{len(report.listed_again)} found again, {len(report.facts_reread)} changed by LTK Manager, "
-                     f"{len(report.copies_deleted)} copies deleted")
-        return report
-    finally:
-        _ONE_SYNC_AT_A_TIME.release()
+    """No-op: this build keeps no LTK Manager library, so saved mods have
+    nothing to be reconciled with. Always reports "nothing changed"."""
+    return None
 
 
 def start_saved_mods_sync(*, only_if_changed: bool) -> threading.Thread:
-    """Run sync_saved_mods on a daemon thread: neither Rose's start nor a
-    champion select waits for it (the facts of a voiceover pack LTK Manager
-    repaired take seconds to read again)."""
-    def run() -> None:
-        try:
-            sync_saved_mods(only_if_changed=only_if_changed)
-        except Exception as e:
-            log.warning(f"[MODS] Could not sync the saved mods with LTK Manager's library: {e}", exc_info=True)
-
-    thread = create_daemon_thread(run, "LtkLibrarySync")
+    """No-op: the LTK library sync went away with the LTK injection leg.
+    Returns an already-finished thread so callers can join() it safely."""
+    thread = threading.Thread(target=lambda: None, name="mods-sync", daemon=True)
     thread.start()
     return thread
 

@@ -22,7 +22,7 @@ from ..game.game_detector import GameDetector
 from ..tools.tools_manager import ToolsManager
 from ..mods.zip_resolver import ZipResolver
 from ..mods.mod_manager import ModManager
-from ..overlay.overlay_manager import OverlayManager
+from ..overlay.cslol_manager import CslolOverlayManager
 from ..overlay.process_manager import ProcessManager
 from ..loadingname.loading_name import build as build_loading_name, parent_skin_id, parse_skin_id
 
@@ -102,8 +102,9 @@ class SkinInjector:
         self.classic_resolver = ZipResolver(self.classic_dir)
         self.mod_manager = ModManager(self.mods_dir)
         self.process_manager = ProcessManager()
-        # Pass process_manager to overlay_manager so they share the process reference
-        self.overlay_manager = OverlayManager(self.tools_dir, self.mods_dir, self.game_dir, self.process_manager)
+        # cslol bridge: the LTK Manager injection leg is replaced by our own
+        # injector, so no LTK install checks are involved anywhere.
+        self.overlay_manager = CslolOverlayManager(self.tools_dir, self.mods_dir, self.game_dir, self.process_manager)
         
         # Store last injection timing data
         self.last_injection_timing = None
@@ -268,6 +269,14 @@ class SkinInjector:
                     log.info(f"[INJECT] Including {len(extra)} party/extra mod(s): {', '.join(extra)}")
             except Exception as e:
                 log.warning(f"[INJECT] Extra mods callback failed: {e}")
+
+        # Tell the cslol injector which skin to bake into the next overlay.
+        try:
+            pending_skin = parse_skin_id(skin_name, champion_id)
+        except Exception:
+            pending_skin = None
+        if hasattr(self.overlay_manager, "set_pending_skin"):
+            self.overlay_manager.set_pending_skin(pending_skin, champion_id)
 
         # Create and run overlay
         result = self._mk_run_overlay(mod_names, timeout, stop_callback)

@@ -1,0 +1,100 @@
+﻿;  Rose 换肤版 1.5.10 —— Inno Setup 脚本（单文件 setup.exe）
+;  由 build-inno.ps1 调用，可用 -SRC / -OUT / -VER 覆盖默认值。
+;  生产/测试分离：test/tests/__pycache__/.git/config/datastore/logs/overlay
+;  以及 *.py *.cs *.log *test* *.bak* selftest.ps1 等开发文件一律不进包。
+
+#define MyAppName "Rose 换肤版"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.5.10"
+#endif
+#define MyAppPublisher "Rose 换肤版"
+#define MyAppURL "https://github.com/HaHa8877/Rose"
+#define MyAppExeName "Rose.exe"
+#define SrcDefault "D:\cslol\Rose"
+#define OutDefault "D:\cslol\_pack"
+#define LicFile "D:\cslol\_repo\Rose\cslol-bridge\msi\license.rtf"
+
+#ifndef Src
+  #define Src SrcDefault
+#endif
+#ifndef Out
+  #define Out OutDefault
+#endif
+
+[Setup]
+AppId={{8F3A2C71-5D64-4B8E-9C1F-7A2B6D4E9C30}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}
+AppUpdatesURL={#MyAppURL}
+VersionInfoVersion=1.5.10.0
+DefaultDirName={autopf}\Rose
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
+DisableDirPage=no
+LicenseFile={#LicFile}
+OutputDir={#Out}
+OutputBaseFilename=Rose换肤版-{#MyAppVersion}-setup
+SetupIconFile={#Src}\_internal\assets\icon.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+; 注入游戏需要管理员；但仍允许命令行/对话框选择“仅为我安装”（/CURRENTUSER）
+PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=commandline dialog
+CloseApplications=yes
+RestartApplications=no
+AllowNoIcons=yes
+UsePreviousAppDir=yes
+
+[Languages]
+Name: "cn"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+Name: "en"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[Files]
+; --- 主程序与运行库 -------------------------------------------------------
+Source: "{#Src}\Rose.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Src}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs; \
+    Excludes: "\injection\tools\hashes.game.txt,\base_library.zip.bak,*.py,*.pyc,*.pyo,*.pdb,*.log,*.log.old,*.bak,*.bak-*,*.orig,*.orig.exe,*.rej,*.dmp,selftest.ps1,selftest.cmd,*.cs,*.csproj,*.sln,__pycache__\*,config\*,datastore\*,logs\*,overlay\*,ltf_staging\*,*test*,RoseCslolInjector.cs"
+; --- 桌面/开始菜单快捷方式用的图标已随 _internal\assets 安装 ---------------
+
+[Dirs]
+; Rose 会在这些目录里写运行时数据
+Name: "{app}\_internal\config"; Permissions: users-modify
+Name: "{app}\_internal\datastore"; Permissions: users-modify
+
+[Icons]
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
+Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[Run]
+; hashes.game.txt 只存一份（_internal\rose-cslol），给 injection\tools 建硬链接，
+; 并授予 Users 修改权限——Rose 启动时会更新这个文件。
+Filename: "cmd.exe"; Parameters: "/c if not exist ""{app}\_internal\injection\tools\hashes.game.txt"" mklink /H ""{app}\_internal\injection\tools\hashes.game.txt"" ""{app}\_internal\rose-cslol\hashes.game.txt"" & icacls ""{app}\_internal\injection\tools\hashes.game.txt"" /grant *S-1-5-32-545:M >nul"; \
+    Flags: runhidden waituntilterminated; StatusMsg: "正在准备游戏哈希表…"
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; \
+    Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+; 这个文件是 [Run] 里用 mklink 建的硬链接，卸载器不认识它，必须显式删
+Type: files; Name: "{app}\_internal\injection\tools\hashes.game.txt"
+; 仅清掉安装目录内的运行时临时文件；%LOCALAPPDATA%\Rose（皮肤库、历史记录）保留
+Type: filesandordirs; Name: "{app}\_internal\logs"
+Type: filesandordirs; Name: "{app}\_internal\overlay"
+Type: filesandordirs; Name: "{app}\_internal\ltf_staging"
+
+[Code]
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+end;

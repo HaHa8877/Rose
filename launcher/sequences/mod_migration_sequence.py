@@ -92,24 +92,11 @@ class ModMigrationSequence:
         self._library = library
 
     def perform(self, dialog, *, holds_instance_lock: bool = False) -> Optional[MigrationReport]:
-        """Run the migration in *dialog*; its MigrationReport, or None when
-        it failed."""
+        """No-op in this build: mods are no longer moved into an LTK Manager
+        library, so there is nothing to migrate."""
         try:
-            from injection.mods.migration import migrate_saved_mods
-            from injection.mods.storage import ModStorageService
-            from injection.overlay.ltf_session import LtfHost
-            from injection.overlay.ltk_library import LtkLibrary
-            from utils.core.paths import get_injection_dir, get_tools_dir
-
-            storage = self._storage or ModStorageService()
-            library = self._library or LtkLibrary(LtfHost(get_tools_dir(), get_injection_dir()))
-            report = migrate_saved_mods(storage, library, _DialogUi(dialog), holds_instance_lock=holds_instance_lock)
-        except Exception as exc:
-            log.error(f"[MIGRATE] Could not move the saved mods into LTK Manager: {exc}", exc_info=True)
-            return None
-        finally:
             dialog.clear_transfer_text()
             dialog.pump_messages()
-        updater_log.info(f"Mods migration: {len(report.moved)} moved, {len(report.failed)} left in Rose"
-                         f"{f', skipped ({report.skipped_reason})' if report.skipped_reason else ''}.")
-        return report
+        except Exception:
+            pass
+        return None

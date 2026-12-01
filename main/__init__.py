@@ -251,142 +251,8 @@ def _show_fallback_dll_dialog(reason="missing", detail="") -> str:
     return "fix" if response == 1 else "close"
 
 
-def _pick_ltk_manager() -> Optional[Path]:
-    """Ask for LTK Manager's executable with the Windows file picker (None if cancelled)."""
-    import ctypes
-    import os
-    from ctypes import wintypes
-
-    class OpenFileName(ctypes.Structure):
-        _fields_ = [
-            ("lStructSize", wintypes.DWORD),
-            ("hwndOwner", wintypes.HWND),
-            ("hInstance", wintypes.HINSTANCE),
-            ("lpstrFilter", wintypes.LPCWSTR),
-            ("lpstrCustomFilter", wintypes.LPWSTR),
-            ("nMaxCustFilter", wintypes.DWORD),
-            ("nFilterIndex", wintypes.DWORD),
-            ("lpstrFile", wintypes.LPWSTR),
-            ("nMaxFile", wintypes.DWORD),
-            ("lpstrFileTitle", wintypes.LPWSTR),
-            ("nMaxFileTitle", wintypes.DWORD),
-            ("lpstrInitialDir", wintypes.LPCWSTR),
-            ("lpstrTitle", wintypes.LPCWSTR),
-            ("Flags", wintypes.DWORD),
-            ("nFileOffset", wintypes.WORD),
-            ("nFileExtension", wintypes.WORD),
-            ("lpstrDefExt", wintypes.LPCWSTR),
-            ("lCustData", wintypes.LPARAM),
-            ("lpfnHook", ctypes.c_void_p),
-            ("lpTemplateName", wintypes.LPCWSTR),
-            ("pvReserved", ctypes.c_void_p),
-            ("dwReserved", wintypes.DWORD),
-            ("FlagsEx", wintypes.DWORD),
-        ]
-
-    # Pairs of label and pattern, each ending in a NUL, the list in a second one
-    file_filter = ctypes.create_unicode_buffer(
-        "LTK Manager (ltk-manager.exe)\0ltk-manager.exe;LTK Manager.exe\0Programs (*.exe)\0*.exe\0\0"
-    )
-    file_buffer = ctypes.create_unicode_buffer(1024)
-    initial_dir = os.environ.get("ProgramW6432") or os.environ.get("ProgramFiles") or ""
-    dialog = OpenFileName(
-        lStructSize=ctypes.sizeof(OpenFileName),
-        lpstrFilter=ctypes.cast(file_filter, wintypes.LPCWSTR),
-        nFilterIndex=1,
-        lpstrFile=ctypes.cast(file_buffer, wintypes.LPWSTR),
-        nMaxFile=len(file_buffer),
-        lpstrInitialDir=initial_dir or None,
-        lpstrTitle="Select LTK Manager (ltk-manager.exe)",
-        # OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER | OFN_DONTADDTORECENT
-        Flags=0x1000 | 0x0800 | 0x0008 | 0x00080000 | 0x02000000,
-    )
-    try:
-        picked = ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(dialog))
-    except (AttributeError, OSError, ctypes.ArgumentError) as exc:
-        log.warning(f"[DLL] Could not open the file picker: {exc}")
-        return None
-    return Path(file_buffer.value) if picked and file_buffer.value else None
-
-
-def _set_up_ltk_manager_path(tools_dir) -> Optional[bool]:
-    """Let the user point Rose at LTK Manager and save it as ltkManagerPath.
-
-    True once Rose finds LTK Manager there, None when the user cancelled or
-    picked something else (the dialog shows again).
-    """
-    import ctypes
-
-    from config import set_config_option
-    from injection.tools.tools_manager import LTK_MANAGER_EXECUTABLES, ToolsManager
-
-    picked = _pick_ltk_manager()
-    if picked is None:
-        return None
-    message_flags = 0x00000030 | 0x00040000  # MB_ICONWARNING | MB_TOPMOST
-    if picked.name.lower() not in {name.lower() for name in LTK_MANAGER_EXECUTABLES}:
-        ctypes.windll.user32.MessageBoxW(
-            0,
-            f"{picked.name} is not LTK Manager.\n\nSelect ltk-manager.exe in the folder LTK Manager "
-            "is installed in.",
-            "Rose - LTK Manager Missing",
-            message_flags,
-        )
-        return None
-    set_config_option("General", "ltkManagerPath", str(picked))
-    if ToolsManager(tools_dir).detect_ltk_manager() is None:
-        ctypes.windll.user32.MessageBoxW(
-            0,
-            "Rose could not save the path in its config.ini.\n\nCheck that Rose can write to "
-            "%LOCALAPPDATA%\\Rose, then try again.",
-            "Rose - LTK Manager Missing",
-            message_flags,
-        )
-        return None
-    log.info(f"[DLL] LTK Manager set up at {picked}")
-    return True
-
-
-def _show_dll_dialog(tools_dir, reason="missing", detail="") -> bool:
-    """Show a native recovery dialog before the main app starts.
-
-    Returns whether Rose can start (LTK Manager was set up from the dialog).
-    """
-    import subprocess
-
-    while True:
-        choice = _show_native_dll_dialog(reason, detail)
-        if choice is None:
-            choice = _show_fallback_dll_dialog(reason, detail)
-        if choice != "fix":
-            return False
-        if reason == "no_manager":
-            if _set_up_ltk_manager_path(tools_dir):
-                return True
-            continue  # cancelled or not LTK Manager: back to the dialog
-        try:
-            tools_dir.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["explorer", str(tools_dir)], check=False)
-        except Exception as exc:
-            log.warning(f"[DLL] Could not open the tools folder: {exc}")
-        return False
-
-
 def _check_dll_present() -> bool:
-    """Check that Rose's LTF bridge is present and LTK Manager is installed."""
-    import sys
-    if sys.platform != "win32":
-        return True  # Only relevant on Windows
-
-    from injection.tools.tools_manager import LTF_BRIDGE_DLL, LTF_LAUNCHER, ToolsManager
-    from utils.core.paths import get_tools_dir
-
-    tools_dir = get_tools_dir()
-    missing = [name for name in (LTF_LAUNCHER, LTF_BRIDGE_DLL) if not (tools_dir / name).exists()]
-    if missing:
-        return _show_dll_dialog(tools_dir, reason="missing", detail=" and ".join(missing))
-    if ToolsManager(tools_dir).detect_ltk_manager() is None:
-        return _show_dll_dialog(tools_dir, reason="no_manager")
+    """Kept for callers: the cslol bridge needs no external tooling."""
     return True
 
 
@@ -823,28 +689,9 @@ def run_league_unlock(args: Optional[argparse.Namespace] = None,
 
 
 def _remove_ltk_mods() -> int:
-    """Remove from LTK Manager's library the mods Rose added there
-    (ltk_library.remove_rose_mods): Rose's uninstaller runs Rose with
-    --remove-ltk-mods when the user does not keep Rose's data. It checked
-    that Rose is closed and waits for this, hidden: no single-instance check,
-    no launcher, no dialog, and a watchdog ends it should LTK Manager hang."""
-    import threading
-
-    from config import UNINSTALL_CLEANUP_DEADLINE_S
-    from injection.overlay.ltf_session import LtfHost
-    from injection.overlay.ltk_library import remove_rose_mods
-    from utils.core.logging import exit_now, setup_logging
-    from utils.core.paths import get_injection_dir, get_tools_dir
-
-    setup_logging('customer')
-    watchdog = threading.Timer(UNINSTALL_CLEANUP_DEADLINE_S, exit_now, args=(1,))
-    watchdog.daemon = True
-    watchdog.start()
-    try:
-        return remove_rose_mods(LtfHost(get_tools_dir(), get_injection_dir()))
-    except Exception as e:
-        log.error(f"[MODS] Could not remove Rose's mods from LTK Manager's library: {e}", exc_info=True)
-        return 1
+    """No-op in this build: Rose no longer adds mods to an LTK Manager library,
+    so its uninstaller has nothing to clean up there."""
+    return 0
 
 
 def main() -> None:

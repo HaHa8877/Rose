@@ -221,6 +221,10 @@ class InjectionManager:
         """
         if not self._initialized or self.injector is None or not plan or not plan.steps:
             return
+        if not getattr(self.injector.overlay_manager, "staging_supported", True):
+            # cslol bridge: the overlay is built at injection time, nothing to stage.
+            self.injector.overlay_manager.start_patcher_early()
+            return
         wanted = plan
         with self._stage_cond:
             if wanted == self._stage_wanted:

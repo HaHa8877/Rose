@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Rose 换肤版 —— Burn 引导程序（生成 setup.exe）
+  由 setup/build-setup.ps1 调用。需要的预处理器变量：
+    var.MsiFile    = 内嵌的 MSI 路径
+    var.LicenseRtf = 许可协议（另存为 .rtf 供 BA 显示）
+    var.LogoBmp    = 向导顶部图片（493x58）
+    var.IconFile   = 安装包图标
+    var.ProductVersion = 1.5.10.0
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:bal="http://schemas.microsoft.com/wix/BalExtension">
+
+  <Bundle Name="Rose 换肤版"
+          Version="$(var.ProductVersion)"
+          Manufacturer="Rose 换肤版"
+          UpgradeCode="0E4B7F2C-6A18-4C3D-9B21-5D8E7A3F4C69"
+          IconSourceFile="$(var.IconFile)"
+          AboutUrl="https://github.com/HaHa8877/Rose">
+
+    <!-- 安装目录：默认 Program Files\Rose，命令行可用 InstallDir= 覆盖，
+         向导里用户自选的目录也会经 MSI 的 INSTALLDIR 生效。 -->
+    <Variable Name="InstallDir" Type="string" Value="[ProgramFiles64Folder]Rose" bal:Overridable="yes" />
+
+    <BootstrapperApplicationRef Id="WixStandardBootstrapperApplication.RtfLicense">
+      <bal:WixStandardBootstrapperApplication
+          LicenseFile="$(var.LicenseRtf)"
+          LogoFile="$(var.LogoBmp)"
+          SuppressOptionsUI="yes"
+          ShowVersion="yes" />
+    </BootstrapperApplicationRef>
+
+    <Chain>
+      <!-- 内嵌 MSI；DisplayInternalUI 让安装目录、快捷方式等页面由 MSI 自己的向导呈现 -->
+      <MsiPackage Id="RoseCore"
+                  SourceFile="$(var.MsiFile)"
+                  Vital="yes"
+                  Compressed="yes"
+                  DisplayInternalUI="yes"
+                  Visible="yes">
+        <MsiProperty Name="INSTALLDIR" Value="[InstallDir]" />
+      </MsiPackage>
+    </Chain>
+  </Bundle>
+</Wix>
