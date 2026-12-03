@@ -44,6 +44,7 @@ static class Injector
     // champ select, so a repeated complaint is collapsed to one line per revision.
     static string LastStaleNotice = null;
     static string LastMissingSkin = null;
+    static string LastNestedFantome = null;
 
     static volatile bool _stop;
     static bool _loggedProfile;
@@ -365,9 +366,36 @@ static class Injector
         } catch { return ""; }
     }
 
+    // Rose does not keep every skin at skins\<champ>\<skin>\<skin>.fantome: an import that
+    // carries a bundle (a chroma set, a skin plus its variants) lands one level deeper as
+    // skins\<champ>\<bundle>\<skin>\<skin>.fantome. Measured on this library: 1,966 skins
+    // sit at the shallow path and 7,189 at the deep one, so reading only the shallow path
+    // made 78% of the library look "not downloaded".
+    static string ResolveFantome(int championId, int skinId)
+    {
+        string champDir = Path.Combine(RoseDir, "skins", championId.ToString());
+        string canonical = Path.Combine(champDir, skinId.ToString(), skinId + ".fantome");
+        if (File.Exists(canonical)) return canonical;
+        try {
+            if (Directory.Exists(champDir)) {
+                string name = skinId + ".fantome";
+                foreach (string f in Directory.GetFiles(champDir, name, SearchOption.AllDirectories)) {
+                    string parent = Path.GetFileName(Path.GetDirectoryName(f));
+                    if (!string.Equals(parent, skinId.ToString(), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (f != LastNestedFantome) {
+                        LastNestedFantome = f;
+                        Log("skin {0} is inside a bundle folder: {1}", skinId, f);
+                    }
+                    return f;
+                }
+            }
+        } catch { }
+        return canonical;
+    }
+
     static string BuildOverlay(int championId, int skinId)
     {
-        string fantome = Path.Combine(RoseDir, "skins", championId.ToString(), skinId.ToString(), skinId + ".fantome");
+        string fantome = ResolveFantome(championId, skinId);
         if (!File.Exists(fantome)) {
             // Strict mode: the pick is exactly what Rose recorded, so a skin that is not
             // in the library is reported and nothing is injected - substituting another
