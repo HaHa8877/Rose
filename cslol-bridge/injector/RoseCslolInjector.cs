@@ -45,6 +45,7 @@ static class Injector
     static string LastStaleNotice = null;
     static string LastMissingSkin = null;
     static string LastNestedFantome = null;
+    static string LastBaseNotice = null;
 
     static volatile bool _stop;
     static bool _loggedProfile;
@@ -295,12 +296,30 @@ static class Injector
         // skin % 1000 == 0 is the base skin: champ-select reports it whenever the
         // selection has not been forced through the LCU yet.
         if (skin > 0 && skin % 1000 == 0) {
+            // Rose also remembers the last pick per champion in historic.json; the client
+            // reports the base skin while it shows Rose's "vanilla" selection, so that
+            // memory is the only place the real pick can come from when no name request
+            // has been written yet.
             int pick = ReadPendingSkin(champ);
+            if (pick <= 0) {
+                var hist = ReadHistoric();
+                int remembered;
+                if (hist.TryGetValue(champ, out remembered) && remembered > 0 && remembered % 1000 != 0) pick = remembered;
+            }
             if (pick > 0 && pick % 1000 != 0) {
-                Log("push: champ={0} base skin {1} -> using Rose's pick {2}", champ, skin, pick);
+                // The client polls every 2 s while the selection is still the base skin,
+                // so this notice is logged once per (champion, pick) instead of per push.
+                string note = champ + "/" + pick;
+                if (note != LastBaseNotice) {
+                    LastBaseNotice = note;
+                    Log("push: champ={0} base skin {1} -> using Rose's pick {2}", champ, skin, pick);
+                }
                 skin = pick;
             } else {
-                Log("push: champ={0} base skin {1} - nothing to inject", champ, skin);
+                if (champ + "/0" != LastBaseNotice) {
+                    LastBaseNotice = champ + "/0";
+                    Log("push: champ={0} base skin {1} - nothing to inject", champ, skin);
+                }
                 return "base";
             }
         }
@@ -358,6 +377,7 @@ static class Injector
                     long pid = StartInjector(ov);
                     if (pid > 0) {
                         LastInjected = key;
+                        _injectedSig = SigOf(key);
                         Log("injected champ={0} skin={1} in {2} ms", champ, skin, sw.ElapsedMilliseconds);
                     }
                 } catch (Exception ex) { Log("job failed: {0}", ex.Message); }
@@ -828,6 +848,14 @@ static class Injector
     // for the skin currently injected, rebuild (new cache key, thanks to the extras
     // signature) and re-inject so the loading screen shows the skin name.
     static string _lastPendingSig;
+    static string _injectedSig;
+
+    // The key carries the extras signature after '@' (see MaybeUpgradePending).
+    static string SigOf(string key)
+    {
+        int i = key.LastIndexOf('@');
+        return i >= 0 ? key.Substring(i + 1) : "none";
+    }
 
     static void MaybeUpgradePending()
     {
@@ -839,6 +867,9 @@ static class Injector
         var extras = ReadPendingExtras(champ, skin);
         string sig = ExtrasSig8(extras);
         if (sig.Length == 0 || sig == _lastPendingSig) return;
+        // Already injected with this exact signature: rebuilding would kill the
+        // runoverlay that is already hooked into the game for no gain.
+        if (sig == _injectedSig) { _lastPendingSig = sig; return; }
         Thread.Sleep(300);                      // debounce: let Rose finish writing
         _lastPendingSig = sig;
         Log("loading name arrived: champ={0} skin={1} sig={2} - rebuilding", champ, skin, sig);
