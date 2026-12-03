@@ -13,7 +13,7 @@
   let skinId = 0;
   let phase = "";
 
-  const champNames = new Map();   // championId -> "Aatrox"
+  const champNames = new Map();   // championId -> "Aatrox"（alias，语言无关，和皮肤镜像目录同名）
   const skinNames = new Map();    // "champ/skin" -> "Odyssey Aatrox"
 
   // ---------- 名字表 ----------
@@ -104,7 +104,7 @@
     const [cn, sn] = sid ? nameOf(cid, sid) : [nameOf(cid, 0)[0], ""];
     const q = new URLSearchParams({ champ: String(cid) });
     if (sid) q.set("skin", String(sid));
-    if (cn) q.set("champname", cn);
+    if (cn) { q.set("champname", cn); q.set("champalias", cn); }
     if (sn) q.set("skinname", sn);
     try {
       const t = await fetch(`${PUSH}/?${q.toString()}`).then((r) => r.text());

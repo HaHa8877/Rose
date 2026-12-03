@@ -258,7 +258,8 @@ static class Injector
                     if (ctx.Request.HttpMethod == "OPTIONS") { ctx.Response.StatusCode = 204; ctx.Response.Close(); continue; }
                     int champ = QueryInt(ctx.Request.Url.Query, "champ");
                     int skin = QueryInt(ctx.Request.Url.Query, "skin");
-                    string champName = QueryStr(ctx.Request.Url.Query, "champname");
+                    string champName = QueryStr(ctx.Request.Url.Query, "champalias");
+                    if (champName.Length == 0) champName = QueryStr(ctx.Request.Url.Query, "champname");
                     string skinName = QueryStr(ctx.Request.Url.Query, "skinname");
                     if (champ > 0 && skin > 0 && (champName.Length > 0 || skinName.Length > 0))
                         RememberNames(champ, skin, champName, skinName);
@@ -374,6 +375,103 @@ static class Injector
         DownloadTried.Remove(key);
     }
 
+    // The mirror is named in English, while the client pushes localized names
+    // ("盲僧" / "防弹武僧 李青"). Data Dragon is the only offline-sized source that
+    // maps a skin id to its English name, so resolve the pair there first.
+    static readonly Dictionary<string, string[]> EnglishNames = new Dictionary<string, string[]>();
+    static string DdragonVersion = null;
+
+    static string DdragonVersionOrNull()
+    {
+        if (DdragonVersion != null) return DdragonVersion;
+        try {
+            string json = RawGetText("https://ddragon.leagueoflegends.com/api/versions.json");
+            int q = json.IndexOf('"');
+            int q2 = q < 0 ? -1 : json.IndexOf('"', q + 1);
+            if (q >= 0 && q2 > q) DdragonVersion = json.Substring(q + 1, q2 - q - 1);
+        } catch (Exception ex) { Log("ddragon version failed: {0}", ex.Message); }
+        if (DdragonVersion == null) DdragonVersion = "";
+        return DdragonVersion.Length == 0 ? null : DdragonVersion;
+    }
+
+    static string[] ResolveEnglish(string alias, int championId, int skinId)
+    {
+        string key = alias + "/" + skinId;
+        string[] hit;
+        if (EnglishNames.TryGetValue(key, out hit)) return hit;
+        string version = DdragonVersionOrNull();
+        if (alias.Length == 0 || version == null) return null;
+        try {
+            string json = RawGetText("https://ddragon.leagueoflegends.com/cdn/" + version + "/data/en_US/champion/" + alias + ".json");
+            int sp = json.IndexOf("\"skins\"");
+            if (sp < 0) return null;
+            string champName = JsonString(json, "\"name\"");
+            int i = sp;
+            while (true) {
+                i = json.IndexOf("\"id\":\"", i + 1);
+                if (i < 0) break;
+                int e = json.IndexOf('"', i + 6);
+                if (e < 0) break;
+                string idText = json.Substring(i + 6, e - i - 6);
+                int id;
+                if (!int.TryParse(idText, out id) || id != skinId) continue;
+                int back = json.LastIndexOf('{', i);
+                int end = json.IndexOf('}', i);
+                string block = back >= 0 && end > back ? json.Substring(back, end - back + 1) : "";
+                string nm = JsonString(block, "\"name\"");
+                if (nm.Length == 0) continue;
+                hit = new[] { champName, nm };
+                EnglishNames[key] = hit;
+                Log("english names: alias={0} skin={1} -> {2} / {3}", alias, skinId, champName, nm);
+                return hit;
+            }
+        } catch (Exception ex) { Log("ddragon name failed for {0}: {1}", alias, ex.Message); }
+        return null;
+    }
+
+    static string JsonString(string json, string key)
+    {
+        int i = json.IndexOf(key);
+        if (i < 0) return "";
+        i = json.IndexOf('"', i + key.Length + 1);
+        if (i < 0) return "";
+        int e = json.IndexOf('"', i + 1);
+        if (e < 0) return "";
+        return json.Substring(i + 1, e - i - 1);
+    }
+
+    static string RawGetText(string url)
+    {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11; } catch { }
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.UserAgent = "Rose-cslol";
+                req.Timeout = 20000;
+                if (attempt == 1) req.Proxy = SystemProxyOrNull(url);
+                using (var resp = req.GetResponse())
+                using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    return r.ReadToEnd();
+            } catch (Exception ex) {
+                if (attempt == 1) throw new Exception(ex.Message);
+            }
+        }
+        return "";
+    }
+
+    static IWebProxy SystemProxyOrNull(string url)
+    {
+        string proxy = Environment.GetEnvironmentVariable("HTTPS_PROXY");
+        if (string.IsNullOrEmpty(proxy)) proxy = Environment.GetEnvironmentVariable("https_proxy");
+        if (!string.IsNullOrEmpty(proxy)) return new WebProxy(proxy);
+        try {
+            var sys = WebRequest.GetSystemWebProxy();
+            var probe = sys.GetProxy(new Uri(url));
+            if (probe != null && probe.ToString() != url) return new WebProxy(probe.ToString());
+        } catch { }
+        return null;
+    }
+
     static void RawGet(string url, string dest, string proxyUrl)
     {
         try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11; } catch { }
@@ -394,9 +492,29 @@ static class Injector
         if (!Names.TryGetValue(key, out names)) return false;
         string champFolder = names[0] ?? "";
         string skinName = names[1] ?? "";
-        if (champFolder.Length == 0 || skinName.Length == 0) return false;
+        if (champFolder.Length == 0) return false;
+        string[] english = ResolveEnglish(champFolder, championId, skinId);
+        if (english != null) {
+            if (english[0].Length > 0) champFolder = english[0];
+            if (english[1].Length > 0) skinName = english[1];
+        }
+        // skinId % 1000 == 0 is the champion's base skin: the mirror keeps it as
+        // "<Champion>.zip" inside the same folder.
+        if (skinId % 1000 == 0) skinName = champFolder;
+        if (skinName.Length == 0) return false;
+        // The public mirror is named in English. A localized client name (CJK, Cyrillic,
+        // ...) can never match a file there, so do not waste a request on it: Rose's own
+        // library is the source of truth in that case.
+        foreach (char ch in skinName) {
+            if (ch > 0x2000) {
+                Log("skin name is localized (\"{0}\") - the mirror is English, so only Rose's library is used", skinName);
+                Log("皮肤名是本地化的（\"{0}\"），公共镜像是英文名，跳过自动下载，只用 Rose 本地皮肤库", skinName);
+                return false;
+            }
+        }
         if (!DownloadTried.Add(key)) return false;
-        string url = SkinMirror + Uri.EscapeDataString(champFolder) + "/" + Uri.EscapeDataString(skinName) + ".zip";
+        string folder = champFolder.Replace(" ", "").Replace("'", "").Replace(".", "");
+        string url = SkinMirror + Uri.EscapeDataString(folder) + "/" + Uri.EscapeDataString(skinName) + ".zip";
         string destDir = Path.Combine(RoseDir, "skins", championId.ToString(), skinId.ToString());
         string dest = Path.Combine(destDir, skinId + ".fantome");
         string tmp = dest + ".part";
