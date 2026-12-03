@@ -28,6 +28,10 @@ static class Injector
     static readonly string WadMake = Path.Combine(ToolsDir, "wad-make.exe");
     static readonly string BridgeDir = Path.Combine(RoseDir, "cslol-bridge");
     static readonly string Overlay = Path.Combine(BridgeDir, "overlay");
+    // The directory runoverlay is pointed at. It is a hard-linked copy of one cached
+    // overlay, so a new pick can be swapped in while the game is running: the hook
+    // resolves every path on the next wad open, and a hard link costs no bytes.
+    static readonly string Live = Path.Combine(BridgeDir, "live");
     static readonly string OverlayCache = Path.Combine(BridgeDir, "overlay-cache");
     static readonly string Work = Path.Combine(BridgeDir, "work");
     static readonly string LogPath = Path.Combine(BridgeDir, "injector.log");
@@ -417,13 +421,19 @@ static class Injector
                     sw.Stop();
                     if (key == LastInjected) continue;
                     if (_gameLive) {
-                        // Killing the hooked runoverlay would drop the skin the running
-                        // game already loaded, so a late pick waits for the next game.
-                        LastInjected = key;
-                        Log("game already running - keeping the current overlay, {0} applies next game", skin);
+                        // The game is already reading wads through the hook, and killing
+                        // that runoverlay would drop the skin it loaded. Swapping the
+                        // files under the live overlay instead lets the remaining wad
+                        // opens (loading screen assets) pick up the new skin, while
+                        // assets already loaded simply keep the previous one.
+                        if (PopulateLive(ov)) {
+                            LastInjected = key;
+                            Log("live overlay swapped: champ={0} skin={1} (game already running)", champ, skin);
+                        }
                         continue;
                     }
-                    long pid = StartInjector(ov);
+                    if (!PopulateLive(ov)) continue;
+                    long pid = StartInjector(Live);
                     if (pid > 0) {
                         LastInjected = key;
                         _injectedSig = SigOf(key);
@@ -885,11 +895,33 @@ static class Injector
         }
     }
 
+    // Point the live overlay at one cached overlay. Files are hard-linked so a swap is
+    // instant even for a 200 MB champion wad, and each file is replaced individually:
+    // deleting the whole tree would make the running game's next open fail.
+    static bool PopulateLive(string src)
+    {
+        try {
+            Directory.CreateDirectory(Live);
+            foreach (string f in Directory.GetFiles(src, "*", SearchOption.AllDirectories)) {
+                string rel = f.Substring(src.Length).TrimStart('\\');
+                string dst = Path.Combine(Live, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                if (File.Exists(dst)) {
+                    try { File.Delete(dst); } catch (Exception ex) { Log("live swap: {0} busy ({1})", rel, ex.Message); continue; }
+                }
+                string cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                if (RunTool(cmd, "/c mklink /H \"" + dst + "\" \"" + f + "\"", Live, 30) != 0) {
+                    try { File.Copy(f, dst, true); } catch (Exception ex2) { Log("live swap failed: {0} ({1})", rel, ex2.Message); return false; }
+                }
+            }
+            return true;
+        } catch (Exception ex) { Log("live populate failed: {0}", ex.Message); return false; }
+    }
+
     static long StartInjector(string overlay)
     {
         string game = FindGameDir();
-        if (game == null) { Log("game dir not found"); return 0; }
-        string cfg = Path.Combine(ToolsDir, "overlay.config");
+        if (game == null) { Log("game dir not found"); return 0; }        string cfg = Path.Combine(ToolsDir, "overlay.config");
         if (!File.Exists(cfg)) File.WriteAllText(cfg, "{}");
         KillStrays();
         var psi = new ProcessStartInfo(ModTools, string.Format("runoverlay \"{0}\" \"{1}\" --game:\"{2}\" --opts:configless", overlay, cfg, game));
@@ -986,6 +1018,7 @@ static class Injector
             string ov = BuildOverlay(champArg, skinArg);
             if (ov == null) return 2;
             Log("overlay ok: {0}", ov);
+            if (PopulateLive(ov)) Log("live ok: {0}", Live);
             return 0;
         }
 
