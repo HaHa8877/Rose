@@ -40,6 +40,10 @@ static class Injector
     static readonly List<KeyValuePair<string, int[]>> Queue = new List<KeyValuePair<string, int[]>>();
     static string LastInjected = null;
     static string LastPushed = null;
+    // The client re-pushes the same pick every couple of seconds while the player is in
+    // champ select, so a repeated complaint is collapsed to one line per revision.
+    static string LastStaleNotice = null;
+    static string LastMissingSkin = null;
     static volatile bool _stop;
     static bool _loggedProfile;
     static StreamWriter _logWriter;
@@ -173,6 +177,19 @@ static class Injector
 
     // ---- pending.json: extras Rose built for the current pick -----------------
 
+    static void LogPendingStale(string reason)
+    {
+        string sig = null;
+        try {
+            var fi = new FileInfo(PendingPath);
+            if (fi.Exists) sig = fi.LastWriteTimeUtc.Ticks + "/" + fi.Length;
+        } catch { }
+        sig = reason + "@" + sig;
+        if (sig == LastStaleNotice) return;
+        LastStaleNotice = sig;
+        Log("pending.json ignored (stale: {0})", reason);
+    }
+
     static List<string> ReadPendingExtras(int champ, int skin)
     {
         var list = new List<string>();
@@ -181,15 +198,17 @@ static class Injector
             string json = File.ReadAllText(PendingPath, Encoding.UTF8);
             int version = IndexOfInt(json, "\"version\":");
             // A request without a version is the pre-002 shape, so it is stale too.
+            // Rose rewrites this file on every pick, so the notice is logged once per
+            // file revision instead of on every rebuild.
             if (version != 2) {
-                Log("pending.json ignored (stale: version={0})", version);
+                LogPendingStale("version=" + version);
                 return list;
             }
             int c = IndexOfInt(json, "\"champ\":");
             int s = IndexOfInt(json, "\"skin\":");
             if (c != champ || s != skin) {
                 // A name request for an earlier pick must never decorate this one.
-                Log("pending.json ignored (stale: champ/skin mismatch {0}/{1} != {2}/{3})", c, s, champ, skin);
+                LogPendingStale("champ/skin mismatch " + c + "/" + s + " != " + champ + "/" + skin);
                 return list;
             }
             int arr = json.IndexOf("\"extras\"", StringComparison.OrdinalIgnoreCase);
@@ -348,7 +367,12 @@ static class Injector
             // Never substitute another skin: the pick that reaches here is the one
             // Rose recorded, and swapping it for "the newest local one" is why a
             // second pick used to show the first skin.
-            Log("skin not downloaded: {0} (champion {1}) - import it in Rose first", fantome, championId);
+            string missingKey = championId + "/" + skinId;
+            if (missingKey != LastMissingSkin) {
+                LastMissingSkin = missingKey;
+                Log("skin not downloaded: {0} (champion {1}) - import it in Rose first", fantome, championId);
+                Log("皮肤未下载 skin={0}（英雄 {1}），请在 Rose 里导入后再选", skinId, championId);
+            }
             return null;
         }
 
