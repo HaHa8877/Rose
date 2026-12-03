@@ -40,7 +40,7 @@
               if (!isBaseSkin(picked) && picked !== userPick) {
                 userPick = picked;
                 log("player picked", championId, picked);
-                push(championId, picked);
+                push(championId, picked, "click");
               }
             }
           }
@@ -98,16 +98,17 @@
       // still what the player wants, so push that instead of 0.
       const target = isBaseSkin(skinId) ? userPick : skinId;
       if (champChanged || target !== skinId || (!isBaseSkin(userPick) && sid !== userPick)) {
-        push(championId, target || 0);
+        push(championId, target || 0, "session");
       }
     } catch (e) { log("session parse fail", e); }
   }
 
   // 告诉注入器：哪个英雄、哪张皮肤、客户端上显示的名字。
-  async function push(cid, sid) {
+  async function push(cid, sid, src) {
     if (!cid) return;
     const q = new URLSearchParams({ champ: String(cid) });
     if (sid) q.set("skin", String(sid));
+    if (src) q.set("src", src);
     try {
       const t = await fetch(`${PUSH}/?${q.toString()}`).then((r) => r.text());
       log("push", cid, sid, t);
@@ -117,7 +118,7 @@
   function onPhase() {
     // 每次阶段变化都重推：注入器按 champ/skin 去重（回 already），
     // 这样即使第一次推的时候注入器还没起来，也能自动补上。
-    if (championId && /ChampSelect|FINALIZATION|PLANNING/.test(phase)) push(championId, skinId);
+    if (championId && /ChampSelect|FINALIZATION|PLANNING/.test(phase)) push(championId, skinId, "phase");
   }
 
   // ---------- 启动 ----------

@@ -289,10 +289,11 @@ static class Injector
                     if (ctx.Request.HttpMethod == "OPTIONS") { ctx.Response.StatusCode = 204; ctx.Response.Close(); continue; }
                     int champ = QueryInt(ctx.Request.Url.Query, "champ");
                     int skin = QueryInt(ctx.Request.Url.Query, "skin");
+                    string src = QueryStr(ctx.Request.Url.Query, "src");
                     // Reply first, build later: mkoverlay took 10-25 s and the client's
                     // fetch gave up long before that, so the second pick was lost.
                     string body = "ok";
-                    if (champ > 0) body = Enqueue(champ, skin);
+                    if (champ > 0) body = Enqueue(champ, skin, src);
                     byte[] buf = Encoding.UTF8.GetBytes(body);
                     ctx.Response.ContentType = "text/plain; charset=utf-8";
                     ctx.Response.OutputStream.Write(buf, 0, buf.Length);
@@ -321,17 +322,37 @@ static class Injector
 
     static string Enqueue(int champ, int skin)
     {
+        return Enqueue(champ, skin, null);
+    }
+
+    static string Enqueue(int champ, int skin, string src)
+    {
         // The champion is known before the skin is chosen, so the expensive part of the
         // sound fix (extracting the champion's game wad) starts right here, in the
         // background, instead of sitting on the injection path 15 s later.
         WarmChampion(champ);
 
+        bool fromPlayer = src == "click";
+        // Rose echoes its own remembered pick right after the player clicks something
+        // else, and that echo used to win the race and inject the previous skin. Only a
+        // click from the carousel may change the remembered pick; anything else for the
+        // same champion is replaced by it.
+        if (champ != _userChamp && fromPlayer) { _userChamp = champ; _userSkin = 0; }
+        if (!fromPlayer && champ == _userChamp && _userSkin > 0 && skin > 0 && skin % 1000 != 0 && skin != _userSkin) {
+            Log("push: champ={0} skin={1} ignored (player picked {2})", champ, skin, _userSkin);
+            skin = _userSkin;
+        }
+
         // No library scan, no "newest skin" fallback: the injector only applies a skin
         // the player actually chose (carousel click, Rose's memory or pending.json).
-        // A pick that came from the carousel is the player's own choice: remember it
-        // for this champion so the "base skin" polls that follow cannot replace it
-        // with the newest file in the library.
-        if (skin > 0 && skin % 1000 != 0) { _userChamp = champ; _userSkin = skin; SaveHistoric(champ, skin); }
+        // Only a carousel click may overwrite the remembered pick and Rose's historic
+        // file: a session echo that also wrote historic.json was what made the
+        // loading-name request describe the previous skin.
+        if (fromPlayer && skin > 0 && skin % 1000 != 0) {
+            _userChamp = champ; _userSkin = skin; SaveHistoric(champ, skin);
+        } else if (skin > 0 && skin % 1000 != 0 && (champ != _userChamp || _userSkin == 0)) {
+            _userChamp = champ; _userSkin = skin;
+        }
         if (skin <= 0) {
             if (_userChamp == champ && _userSkin > 0) skin = _userSkin;
             else {
@@ -381,6 +402,18 @@ static class Injector
             Queue.Add(new KeyValuePair<string, int[]>(key, new[] { champ, skin }));
         }
         return "queued";
+    }
+
+    static string QueryStr(string query, string key)
+    {
+        try {
+            foreach (string kv in query.TrimStart('?').Split('&')) {
+                int i = kv.IndexOf('=');
+                if (i > 0 && kv.Substring(0, i).Equals(key, StringComparison.OrdinalIgnoreCase))
+                    return kv.Substring(i + 1);
+            }
+        } catch { }
+        return null;
     }
 
     static int QueryInt(string query, string key)
@@ -845,22 +878,39 @@ static class Injector
             string bankCache = EnsureChampionBanks(champ);
             if (bankCache == null) return;
 
-            string want = low + "_skin" + num.ToString("D2") + "_sfx_audio.bnk";
-            string hit = null;
-            foreach (string f in Directory.GetFiles(bankCache, "*_sfx_audio.bnk", SearchOption.AllDirectories))
-                if (Path.GetFileName(f).Equals(want, StringComparison.OrdinalIgnoreCase)) { hit = f; break; }
-            if (hit == null) { Log("soundfix: {0} not in game wad", want); return; }
+            // The skin slot bank is what the game asks for when a mod ships its own
+            // <champ>_skinNN_sfx_events.bnk. Some skins (mythics, "jade" modes) prefix
+            // the bank with something else, so the match is on the suffix, not the
+            // whole name. Skins that never shipped audio fall back to the base bank so
+            // the slot is never silent.
+            string slot = "_skin" + num.ToString("D2") + "_sfx_audio.bnk";
+            string hit = null, baseAudio = null;
+            foreach (string f in Directory.GetFiles(bankCache, "*_sfx_audio.bnk", SearchOption.AllDirectories)) {
+                string name = Path.GetFileName(f);
+                if (name.EndsWith(slot, StringComparison.OrdinalIgnoreCase)) { hit = f; break; }
+                if (name.Equals(low + "_base_sfx_audio.bnk", StringComparison.OrdinalIgnoreCase)) baseAudio = f;
+            }
+            bool borrowed = false;
+            if (hit == null) {
+                if (baseAudio == null) { Log("soundfix: no audio bank for {0} skin {1}", low, num); return; }
+                hit = baseAudio;
+                borrowed = true;
+                Log("soundfix: skin {0} ships no audio, borrowing the base bank", num);
+            }
 
             string stage = Path.Combine(Work, "sndfix_" + skinId);
             if (Directory.Exists(stage)) Directory.Delete(stage, true);
             string dstDir = Path.Combine(stage, "assets", "sounds", "wwise2016", "sfx", "characters", low, "skins", "base");
             Directory.CreateDirectory(dstDir);
+            // Both names: the mod's events bank may be registered on the base slot or on
+            // the skin slot, and whichever the game loads must find its audio.
             File.Copy(hit, Path.Combine(dstDir, low + "_base_sfx_audio.bnk"), true);
+            File.Copy(hit, Path.Combine(dstDir, low + slot), true);
             string outWad = Path.Combine(sndCache, skinId + ".wad.client");
             if (File.Exists(outWad)) File.Delete(outWad);
             if (RunTool(WadMake, "\"" + stage + "\" \"" + outWad + "\"", stage) != 0) return;
             Directory.Delete(stage, true);
-            Log("soundfix: {0} {1:N0} B -> cached", Path.GetFileName(hit), new FileInfo(outWad).Length);
+            Log("soundfix: {0} {1:N0} B -> cached{2}", Path.GetFileName(hit), new FileInfo(outWad).Length, borrowed ? " (base)" : "");
             File.Copy(outWad, Path.Combine(wadDir, "sndfix.wad.client"), true);
         } catch (Exception ex) { Log("soundfix failed: {0}", ex.Message); }
     }

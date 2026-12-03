@@ -43,6 +43,12 @@ SKINS_DIR = Path(os.environ.get("LOCALAPPDATA", "")) / "Rose" / "skins"
 #: Client language discovered while building the loading-name mod (E2 ``locale``).
 _LAST_LOCALE: Optional[str] = None
 
+# Off by default: the loading-screen name needs a second mod that arrives seconds
+# after the pick, and the race it creates (rebuild + re-inject next to the game
+# start) cost the skin itself. Turn it on deliberately with
+# ROSE_LOADING_NAME=1 once the race is solved.
+LOADING_NAME_ENABLED = os.environ.get("ROSE_LOADING_NAME", "").strip().lower() in ("1", "true", "yes", "on")
+
 #: Monotonic counter: a thread whose generation is no longer current must not
 #: publish its payload, otherwise the older pick overwrites the newer one (R16).
 _NAME_GENERATION = 0
@@ -134,6 +140,15 @@ class CslolOverlayManager:
         self._game_dir_logged = False
         # Kept for parity with OverlayManager: nothing hosts an LTK Manager here.
         self._holds_ltk_manager = lambda: False
+        if not LOADING_NAME_ENABLED:
+            # A pending.json left by an older run would make the injector merge a
+            # stale name into the next pick, so it is dropped when the feature is off.
+            try:
+                stale = PENDING_FILE
+                if stale.is_file():
+                    stale.unlink()
+            except OSError:
+                pass
 
     # -- discovery -----------------------------------------------------------
 
@@ -200,7 +215,10 @@ class CslolOverlayManager:
         self._pending_champion = champion_id
         if skin_id:
             log.info(f"[INJECT] cslol: pending skin {skin_id} (champion {champion_id})")
-            self._prepare_loading_name(skin_id, champion_id)
+            if LOADING_NAME_ENABLED:
+                self._prepare_loading_name(skin_id, champion_id)
+            else:
+                log.debug("[INJECT] cslol: loading-screen name is off; skins keep their wad only")
 
     # -- loading screen name --------------------------------------------------
 
