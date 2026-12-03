@@ -1,0 +1,20 @@
+{
+  "version": "1.4.6.dev0",
+  "integration_state_schema": 1,
+  "installed_integrations": [
+    "none",
+    "dsh"
+  ],
+  "integration_settings": {
+    "none": {
+      "script": "ps",
+      "invoke_separator": "."
+    },
+    "dsh": {
+      "script": "ps",
+      "invoke_separator": "-"
+    }
+  },
+  "integration": "dsh",
+  "default_integration": "dsh"
+}
