@@ -56,6 +56,25 @@ def _next_name_generation() -> int:
         return _NAME_GENERATION
 
 
+def _resolve_fantome(champion_id: int, skin_id: int) -> Optional[Path]:
+    """Locate a skin archive, including the ones Rose stores inside a bundle.
+
+    Rose imports skins two ways: ``skins/<champ>/<skin>/<skin>.fantome`` and
+    ``skins/<champ>/<bundle>/<skin>/<skin>.fantome``. The injector learned this the
+    hard way (78% of the library lives in the second layout); the loading-name mod
+    needs the same lookup or it never sees the archive.
+    """
+    champ_dir = SKINS_DIR / str(champion_id)
+    canonical = champ_dir / str(skin_id) / f"{skin_id}.fantome"
+    if canonical.is_file():
+        return canonical
+    if champ_dir.is_dir():
+        for candidate in champ_dir.rglob(f"{skin_id}.fantome"):
+            if candidate.parent.name == str(skin_id):
+                return candidate
+    return canonical
+
+
 def _candidate_paths(tools_dir: Path) -> List[Path]:
     bases = [tools_dir, tools_dir.parent, tools_dir.parent.parent, tools_dir.parent.parent.parent]
     return [base / "rose-cslol" / INJECTOR_EXE for base in bases]
@@ -208,8 +227,8 @@ class CslolOverlayManager:
                 _LAST_LOCALE = locale
                 set_locale_hint(locale)
             set_cslol_mode(True)
-            fantome = SKINS_DIR / str(champion_id) / str(skin_id) / f"{skin_id}.fantome"
-            if not fantome.is_file():
+            fantome = _resolve_fantome(champion_id, skin_id)
+            if fantome is None or not fantome.is_file():
                 # No fantome means the skin was never imported: say so in Chinese and
                 # leave the current overlay alone instead of writing an empty pending
                 # (spec 002 US2 / FR-07).
