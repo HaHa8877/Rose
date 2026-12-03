@@ -83,7 +83,7 @@ description: "Task list — 002 修复硬编码路径与加载界面皮肤名称
 ### Implementation for US1
 
 - [ ] T025 [US1] 删 `cslol-bridge/injector/RoseCslolInjector.cs:119` 两条硬编码游戏目录（`D:\wegameapps\英雄联盟\Game`、`C:\Riot Games\League of Legends\Game`）
-- [ ] T026 [US1] 删同文件 `:146-148` 三个 lockfile 兜底目录
+- [ ] T026 [US1] 删 `cslol-bridge/injector/RoseCslolInjector.cs:146-148` 三个 lockfile 兜底目录
 - [ ] T027 [US1] 删 `injection/overlay/cslol_manager.py:200` 的两条硬编码根目录（连同 `_client_locale` 的目录扫描循环）
 - [ ] T028 [US1] `tools/check-hardcoded-paths.ps1` 扩展扫描范围到 `*.py`/`*.cs`/`*.js`（排除 `test*/`、`node_modules`、`ROSE-I18n/locales`），命中正则 `[A-Za-z]:\\\\|英雄联盟|wegameapps|Riot Games`
 - [ ] T029 [US1] `cslol_manager.py` 在 `game_dir` 为 `None` 时记一行可诊断日志 `[INJECT] cslol: leaguepath missing in config.ini` 并软失败（返回 1，不抛异常）
@@ -128,7 +128,7 @@ description: "Task list — 002 修复硬编码路径与加载界面皮肤名称
 **Independent Test**: `tests/bugs/run-all.ps1` 输出 `3 passed, 0 failed`。
 
 - [ ] T043 [P] [US3] `tests/bugs/run-all.ps1`：顺序跑 `01/02/03/04` 四个探针，打印 `N passed, M failed, K skipped`，任一失败退码 1
-- [ ] T044 [P] [US3] 每个探针统一前置：临时置 `$env:ROSE_CSLOL_TEST=1` 让注入器只建 overlay 不注入（沿用 `--test`），并在结束时清理 `overlay-cache\<champ>`
+- [ ] T044 [P] [US3] `tests/bugs/_common.ps1`：统一前置（`$env:ROSE_CSLOL_TEST=1`、`--test <champ> <skin>`、结束清理 `overlay-cache\<champ>`）供四个探针 dot-source
 - [ ] T045 [US3] `tests/bugs/README.md` 补一张"探针 ↔ 缺陷 ↔ 回归提交"对照表（含 `504c639` 基线自检说明）
 - [ ] T046 [US3] 把 `run-all.ps1` 接进 `tools/build-injector.ps1` 的可选开关 `-Verify`（编译后自动跑探针）
 
@@ -154,7 +154,7 @@ description: "Task list — 002 修复硬编码路径与加载界面皮肤名称
 - [ ] T051 重打包 Rose（`D:\cslol\_build\venv312\Scripts\python.exe -m PyInstaller --noconfirm --clean Rose.spec`，cwd `D:\cslol\_repo\Rose`），部署到 `D:\cslol\Rose`（旧目录改 `Rose.bak-<stamp>`）
 - [ ] T052 重打安装包 `D:\cslol\_repo\Rose\cslol-bridge\setup\build-inno.ps1 -SrcRoot D:\cslol\Rose -OutDir D:\cslol\_pack -Version 1.5.10`
 - [ ] T053 安装/卸载回归：`/VERYSILENT /CURRENTUSER /DIR=%TEMP%\rose-002`，断言 `leaks=0`、`RoseCslol.exe` 就位、`unins000.exe /VERYSILENT` 后目录消失且 `%LOCALAPPDATA%\Rose\historic.json` 保留
-- [ ] T054 三布局实测：默认 `D:\wegameapps\英雄联盟`、`D:\GAME\lol\英雄联盟(26)`（改 config 复现第三方机器）、`C:\Riot Games\League of Legends`（若存在），各自 `--probe` 输出正确
+- [ ] T054 三布局实测 `--probe`（`cslol-bridge/injector/RoseCslolInjector.cs`）：`D:\wegameapps\英雄联盟`、改 `%LOCALAPPDATA%\Rose\config.ini` 的 `leaguepath` 复现 `D:\GAME\lol\英雄联盟(26)`、`C:\Riot Games\League of Legends`（若存在），三份输出记入 `specs/002-fix-paths-and-loading-name/validation.md`
 - [ ] T055 提交并推送：`git -c http.proxy=http://127.0.0.1:1080 push origin cslol-bridge`
 - [ ] T056 更新 release `v1.5.10-cslol`（`D:\cslol\_pack\publish-release.ps1 -File D:\cslol\_pack\Rose换肤版-1.5.10-setup.exe`）
 
