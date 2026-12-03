@@ -1,0 +1,4 @@
+probe=02-loading-name (red, from tests/bugs/baseline-injector.log)
+FAIL stale pending reported - baseline log has no 'pending.json ignored (stale': True
+FAIL cache key carries extras signature - baseline log has no -n<sig> cache dir: True
+summary: 2 checks, 2 failed  (the injector before 002 wrote no signature and silently dropped pending.json)

@@ -23,6 +23,7 @@ import json
 import os
 import select
 import socket
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -36,7 +37,7 @@ PORT_RANGE_END = 46340
 REG_PATH = r"Software\LTKBridge"
 REG_VALUE = "ApiPort"
 REG_TOKEN = "ApiToken"
-PORT_FILE = r"C:\Users\Public\LTKBridge.port"
+PORT_FILE = os.path.join(os.environ.get("PUBLIC") or tempfile.gettempdir(), "LTKBridge.port")
 BRIDGE_DIR_NAME = "LTKBridge"
 
 # Windows retries a loopback connect to a closed port for about a second

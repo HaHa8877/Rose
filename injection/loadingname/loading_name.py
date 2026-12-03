@@ -17,6 +17,16 @@ log = get_logger()
 
 MOD_FOLDER = "ROSE-LoadingName"
 TABLE_PATH = Path("RAW") / "DATA" / "Menu" / "en_US" / "lol.stringtable"
+
+
+def _table_path(locale: str) -> Path:
+    """Where the game reads its text table for *locale*.
+
+    The table lives under each language, so a client set to zh_CN never looks at
+    data/menu/en_us/lol.stringtable. Writing the mod's table to the client's own
+    language is what makes the name show up on a non-English install.
+    """
+    return Path("RAW") / "DATA" / "Menu" / locale / "lol.stringtable"
 RST_MASK = (1 << 38) - 1
 # The champion's record points here instead, for the chat and the name over its head. "rose" is as long as "game",
 # so the record's text keeps its length and the file keeps its layout.
@@ -35,15 +45,42 @@ def _language_wads(game_dir: Path) -> List[Path]:
 
 def _client_locale(game_dir: Path) -> Optional[str]:
     """The language the client launches the game in (zh_TW...), from the settings it writes next to the game."""
-    settings = Path(game_dir).parent / "Config" / "LeagueClientSettings.yaml"
-    try:
-        text = settings.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-    match = re.search(
-        r'^[ \t]+globals:[ \t]*\n(?:[ \t]+(?!locale:)[\w-]+:.*\n)*?[ \t]+locale:[ \t]*"?([A-Za-z]{2}_[A-Za-z]{2})"?',
-        text, re.MULTILINE)
-    return match.group(1) if match else None
+    roots = [Path(game_dir).parent, Path(game_dir).parent / "LeagueClient"]
+    text = ""
+    for root in roots:
+        settings = root / "Config" / "LeagueClientSettings.yaml"
+        try:
+            text = settings.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if text:
+            break
+    if text:
+        match = re.search(
+            r'^[ \t]+globals:[ \t]*\n(?:[ \t]+(?!locale:)[\w-]+:.*\n)*?[ \t]+locale:[ \t]*"?([A-Za-z]{2}_[A-Za-z]{2})"?',
+            text, re.MULTILINE)
+        if match:
+            return match.group(1)
+    # Tencent's client writes no LeagueClientSettings.yaml next to the game, so
+    # the caller can hand us the locale it read from the client's own API.
+    return _LOCALE_HINT
+
+
+_LOCALE_HINT: Optional[str] = None
+_CSLOL_MODE = False
+
+
+def set_locale_hint(locale: Optional[str]) -> None:
+    """Tell loading_name the client's language when it cannot read it itself."""
+    global _LOCALE_HINT
+    _LOCALE_HINT = locale
+
+
+def set_cslol_mode(enabled: bool = True) -> None:
+    """cslol redirects whatever path the game opens, so a non-English client can
+    carry its own text table (LTK Manager only allowed data/menu/en_us)."""
+    global _CSLOL_MODE
+    _CSLOL_MODE = enabled
 
 
 def _language_wad(game_dir: Path) -> Optional[Path]:
@@ -57,6 +94,13 @@ def _language_wad(game_dir: Path) -> Optional[Path]:
     if locale:
         for wad in wads:
             if wad.name.lower() == f"global.{locale.lower()}.wad.client":
+                return wad
+    if locale and wads:
+        # The locale names no wad we have: the client's own language is still a
+        # better guess than refusing to show a name.
+        primary = locale.split("_")[0].lower()
+        for wad in wads:
+            if wad.name.lower().startswith(f"global.{primary}_"):
                 return wad
     # Without the client's language, only a lone wad is surely the game's
     return wads[0] if len(wads) == 1 else None
@@ -411,7 +455,11 @@ def _uses_string_overrides(game_dir: Path) -> Optional[bool]:
     has_en_us = any(wad.name.lower() == "global.en_us.wad.client" for wad in _language_wads(Path(game_dir)))
     if not has_en_us:
         return False
-    return True if locale == "en_us" else None
+    if locale == "en_us":
+        return True
+    # Another language's client reads its own table, and the mod can carry that
+    # one (see _table_path), so the ambiguity LTK Manager had does not apply here.
+    return False if (_LOCALE_HINT or _CSLOL_MODE) else None
 
 
 def _carried_wad(mod: ModFiles, alias: str) -> Optional[bytes]:
@@ -519,8 +567,9 @@ def build(game_dir: Path, mods_dir: Path, mod_folder: Path, skin_id: int,
                 else:
                     for key, text in texts.items():
                         table = _with_text(table, _key_hash(key), text)
-                    (target / TABLE_PATH.parent).mkdir(parents=True, exist_ok=True)
-                    (target / TABLE_PATH).write_bytes(table)
+                    table_path = _table_path((_client_locale(Path(game_dir)) or "en_us").lower())
+                    (target / table_path.parent).mkdir(parents=True, exist_ok=True)
+                    (target / table_path).write_bytes(table)
                 (target / "META" / "info.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
                 log.info(f"[LOADNAME] the loading screen will show '{name}'"
                          + (" (string overrides)" if overrides else ""))

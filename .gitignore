@@ -142,3 +142,8 @@ relay-worker/.wrangler/
 
 # Local test suites
 /test/
+# 002: build outputs and local-only artefacts
+cslol-bridge/injector/*.exe
+tests/bugs/baseline-injector.log
+.dsh/
+.specify/feature.json

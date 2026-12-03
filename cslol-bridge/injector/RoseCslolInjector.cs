@@ -41,123 +41,64 @@ static class Injector
     static string LastInjected = null;
     static string LastPushed = null;
     static volatile bool _stop;
-    static bool _loggedConfig;
+    static bool _loggedProfile;
+    static StreamWriter _logWriter;
 
+    // One writer for the whole process: opening/closing the file per line keeps
+    // re-creating the directory and used to emit a BOM that broke grep.
     static void Log(string fmt, params object[] a)
     {
         try {
             string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " | " + string.Format(fmt, a);
             lock (LogLock) {
-                Directory.CreateDirectory(BridgeDir);
-                File.AppendAllText(LogPath, line + Environment.NewLine, Encoding.UTF8);
+                if (_logWriter == null) {
+                    Directory.CreateDirectory(BridgeDir);
+                    _logWriter = new StreamWriter(new FileStream(LogPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite),
+                                                  new UTF8Encoding(false));
+                    _logWriter.AutoFlush = true;
+                }
+                _logWriter.WriteLine(line);
             }
         } catch { }
     }
 
-    // Rose keeps config.ini in its own user data folder, so the injector has to
-    // look there first: a hardcoded install path only works on the machine it was
-    // built on, and an empty ini means "no game dir" -> no lockfile, no wads.
-    static IEnumerable<string> ConfigCandidates()
+    static RosePaths.Profile _profile;
+
+    // Resolved once per process: config, game, client, lockfile, tools, pending, overlay.
+    static RosePaths.Profile Profile()
     {
-        yield return Path.Combine(RoseDir, "config.ini");
-        yield return Path.Combine(ToolsDir, "..", "..", "config.ini");
-        yield return Path.Combine(ToolsDir, "..", "config.ini");
-        yield return Path.Combine(RoseDir, "..", "Rose", "config.ini");
+        if (_profile == null) _profile = RosePaths.Resolve(ToolsDir);
+        return _profile;
     }
 
+    static void LogProfile()
+    {
+        lock (LogLock) { if (_loggedProfile) return; _loggedProfile = true; }
+        foreach (string line in Profile().Lines()) Log(line);
+    }
+
+    // Everything below derives from RosePaths.Profile(): no install path is guessed
+    // in this file any more (spec 002 US1).
     static Dictionary<string, string> ReadIni()
     {
-        var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        try {
-            foreach (string c in ConfigCandidates()) {
-                string full;
-                try { full = Path.GetFullPath(c); } catch { continue; }
-                if (!File.Exists(full)) continue;
-                lock (LogLock) { if (!_loggedConfig) { _loggedConfig = true; Log("config: {0}", full); } }
-                foreach (string raw in File.ReadAllLines(full, Encoding.Default)) {
-                    string line = raw.Trim();
-                    if (line.Length == 0 || line[0] == '[' || line[0] == ';' || line[0] == '#') continue;
-                    int i = line.IndexOf('=');
-                    if (i > 0) d[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
-                }
-                break;
-            }
-        } catch (Exception ex) { Log("config read failed: {0}", ex.Message); }
-        return d;
+        return RosePaths.ReadIni(Profile().Config);
     }
 
     static string FindGameDir()
     {
-        return ResolveGameDir();
+        return Profile().Game;
     }
 
-    // The league root is whatever the config says: some installs put the game in
-    // <root>\Game, others (Tencent's) somewhere else entirely.
     static string LeagueRootFromConfig()
     {
-        try {
-            var ini = ReadIni();
-            string p;
-            if (ini.TryGetValue("leaguepath", out p) && Directory.Exists(p)) {
-                string g = Path.Combine(p, "Game");
-                return Directory.Exists(g) ? p : Directory.GetParent(p).FullName;
-            }
-        } catch { }
-        return null;
-    }
-
-    static string ResolveGameDir()
-    {
-        try {
-            var ini = ReadIni();
-            string p;
-            if (ini.TryGetValue("leaguepath", out p) && Directory.Exists(p)) {
-                string g = Path.Combine(p, "Game");
-                return Directory.Exists(g) ? g : p;
-            }
-        } catch { }
-        foreach (string g in new[] { @"D:\wegameapps\英雄联盟\Game", @"C:\Riot Games\League of Legends\Game" })
-            if (Directory.Exists(g)) return g;
-        return null;
-    }
-
-    // The lockfile does not live next to the game: the Riot client writes it in
-    // LeagueClient\ (Tencent) or in the install root (Riot). config.ini already
-    // records clientpath, so trust it first and keep the rest as fallbacks.
-    static IEnumerable<string> LockfileCandidates()
-    {
-        var dirs = new List<string>();
-        try {
-            var ini = ReadIni();
-            string cp;
-            if (ini.TryGetValue("clientpath", out cp) && Directory.Exists(cp)) dirs.Add(cp);
-        } catch { }
-        string root = LeagueRootFromConfig();
-        if (root != null) {
-            dirs.Add(Path.Combine(root, "LeagueClient"));
-            dirs.Add(root);
-        }
-        string game = ResolveGameDir();
-        if (game != null) {
-            string parent = Directory.GetParent(game).FullName;
-            dirs.Add(Path.Combine(parent, "LeagueClient"));
-            dirs.Add(parent);
-        }
-        dirs.Add(@"D:\wegameapps\英雄联盟\LeagueClient");
-        dirs.Add(@"D:\wegameapps\英雄联盟");
-        dirs.Add(@"C:\Riot Games\League of Legends");
-        return dirs;
+        string game = Profile().Game;
+        if (game == null) return null;
+        try { return Directory.GetParent(game).FullName; } catch { return game; }
     }
 
     static string FindLockfile()
     {
-        try {
-            foreach (string d in LockfileCandidates()) {
-                string f = Path.Combine(d, "lockfile");
-                if (File.Exists(f)) return f;
-            }
-        } catch { }
-        return null;
+        return Profile().Lockfile;
     }
 
     static int[] ReadLcuAuth(string lockfile)
@@ -238,9 +179,19 @@ static class Injector
         try {
             if (!File.Exists(PendingPath)) return list;
             string json = File.ReadAllText(PendingPath, Encoding.UTF8);
+            int version = IndexOfInt(json, "\"version\":");
+            // A request without a version is the pre-002 shape, so it is stale too.
+            if (version != 2) {
+                Log("pending.json ignored (stale: version={0})", version);
+                return list;
+            }
             int c = IndexOfInt(json, "\"champ\":");
             int s = IndexOfInt(json, "\"skin\":");
-            if (c != champ || s != skin) return list;
+            if (c != champ || s != skin) {
+                // A name request for an earlier pick must never decorate this one.
+                Log("pending.json ignored (stale: champ/skin mismatch {0}/{1} != {2}/{3})", c, s, champ, skin);
+                return list;
+            }
             int arr = json.IndexOf("\"extras\"", StringComparison.OrdinalIgnoreCase);
             if (arr < 0) return list;
             int lb = json.IndexOf('[', arr), rb = json.IndexOf(']', lb + 1);
@@ -368,10 +319,26 @@ static class Injector
 
     // ---- overlay build (cached per champion+skin) ----------------------------
 
-    static string CacheDir(int champ, int skin, bool extras)
+    // The cache folder carries the extras signature: a skin built without a name
+    // must never be reused for the same skin once the name arrives (that was the
+    // "loading screen keeps the champion name" bug).
+    static string CacheDir(int champ, int skin, string extrasSig)
     {
         string dir = Path.Combine(OverlayCache, champ.ToString(), skin.ToString());
-        return extras ? dir + "-named" : dir;
+        return string.IsNullOrEmpty(extrasSig) ? dir : dir + "-n" + extrasSig;
+    }
+
+    static string ExtrasSig8(List<string> extras)
+    {
+        if (extras == null || extras.Count == 0) return "";
+        try {
+            using (var sha = System.Security.Cryptography.SHA1.Create()) {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(ExtrasSignature(extras)));
+                var sb = new StringBuilder();
+                for (int i = 0; i < 4; i++) sb.Append(h[i].ToString("x2"));
+                return sb.ToString();
+            }
+        } catch { return ""; }
     }
 
     static string BuildOverlay(int championId, int skinId)
@@ -385,12 +352,12 @@ static class Injector
             return null;
         }
 
-        string cached = CacheDir(championId, skinId, false);
         var extras = ReadPendingExtras(championId, skinId);
-        if (extras.Count > 0) cached = CacheDir(championId, skinId, true);
+        string sig = ExtrasSig8(extras);
+        string cached = CacheDir(championId, skinId, sig);
         string marker = Path.Combine(cached, ".ok");
         if (File.Exists(marker) && Directory.Exists(Path.Combine(cached, "DATA"))) {
-            Log("overlay cache hit champ={0} skin={1}", championId, skinId);
+            Log("overlay cache hit champ={0} skin={1} sig={2}", championId, skinId, sig.Length == 0 ? "none" : sig);
             return cached;
         }
 
@@ -436,33 +403,44 @@ static class Injector
 
                 if (Directory.Exists(cached)) Directory.Delete(cached, true);
                 Directory.CreateDirectory(Path.GetDirectoryName(cached));
-                var psi = new ProcessStartInfo(ModTools, string.Format(
+                int rc = RunTool(ModTools, string.Format(
                     "mkoverlay mods \"{0}\" --game:\"{1}\" --mods:{2} --noTFT --ignoreConflict",
-                    cached, game, string.Join(",", wanted.ToArray())));
-                psi.WorkingDirectory = Work;
-                psi.UseShellExecute = false; psi.CreateNoWindow = true;
-                psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
-                using (var p = Process.Start(psi)) {
-                    string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-                    p.WaitForExit();
-                    Log("mkoverlay exit={0} {1}", p.ExitCode, o.Replace("\r", " ").Replace("\n", " ").Trim());
-                }
+                    cached, game, string.Join(",", wanted.ToArray())), Work, 300);
+                Log("mkoverlay exit={0} sig={1}", rc, sig.Length == 0 ? "none" : sig);
                 if (!Directory.Exists(Path.Combine(cached, "DATA", "FINAL", "Champions"))) {
                     Log("overlay not produced");
                     return null;
                 }
                 File.WriteAllText(marker, DateTime.Now.ToString("s"));
 
-                // Rose still reads injection\overlay in a few places; keep the old
-                // path pointing at the freshly built overlay for compatibility.
+                // Rose still reads injection\overlay in a few places; point that path at
+                // the freshly built overlay instead of copying 100+ MB every build.
                 try {
-                    if (Directory.Exists(Overlay)) Directory.Delete(Overlay, true);
-                    CopyDir(cached, Overlay);
+                    MirrorOverlay(cached, Overlay);
                 } catch (Exception ex) { Log("overlay mirror failed: {0}", ex.Message); }
 
                 return cached;
             } catch (Exception ex) { Log("build failed: {0}", ex.Message); return null; }
         }
+    }
+
+    // A directory junction is instant, while copying Aatrox's 111 MB overlay took
+    // seconds and could be read half-written by a running runoverlay (spec R11).
+    static void MirrorOverlay(string from, string to)
+    {
+        try {
+            var di = new DirectoryInfo(to);
+            if (di.Exists && (di.Attributes & FileAttributes.ReparsePoint) != 0) di.Delete();
+            else if (di.Exists) Directory.Delete(to, true);
+        } catch { }
+        Directory.CreateDirectory(Path.GetDirectoryName(to));
+        try {
+            int rc = RunTool(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                             "/c mklink /J \"" + to + "\" \"" + from + "\"", Path.GetDirectoryName(to), 30);
+            if (rc == 0) { Log("overlay mirrored (junction) -> {0}", to); return; }
+        } catch { }
+        CopyDir(from, to);
+        Log("overlay mirrored (copy) -> {0}", to);
     }
 
     static void CopyDir(string from, string to)
@@ -510,15 +488,27 @@ static class Injector
         }
     }
 
+    // A corrupt wad used to hang wad-extract forever and freeze the worker, so every
+    // tool run is bounded and the process tree is killed on timeout.
     static int RunTool(string exe, string args, string cwd)
     {
+        return RunTool(exe, args, cwd, 180);
+    }
+
+    static int RunTool(string exe, string args, string cwd, int timeoutSeconds)
+    {
+        if (!File.Exists(exe)) { Log("skipped: missing tool {0}", exe); return -1; }
         var psi = new ProcessStartInfo(exe, args);
         psi.WorkingDirectory = cwd;
         psi.UseShellExecute = false; psi.CreateNoWindow = true;
         psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
         using (var p = Process.Start(psi)) {
             string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-            p.WaitForExit();
+            if (!p.WaitForExit(timeoutSeconds * 1000)) {
+                try { p.Kill(); } catch { }
+                Log("tool timeout: {0} after {1} s", Path.GetFileName(exe), timeoutSeconds);
+                return -2;
+            }
             if (p.ExitCode != 0) Log("tool {0} exit={1} {2}", Path.GetFileName(exe), p.ExitCode, o.Trim());
             return p.ExitCode;
         }
@@ -532,8 +522,17 @@ static class Injector
             string wadDir = Path.Combine(modDir, "WAD");
             if (!Directory.Exists(wadDir)) return;
             string[] wads = Directory.GetFiles(wadDir, "*.wad.client");
-            if (wads.Length == 0) return;
-            string champ = Path.GetFileName(wads[0]);
+            string champWad = null;
+            foreach (string w in wads) {
+                // Loading-name extras put Global.zh_cn.wad.client next to the champion
+                // wad, and GetFiles order is not alphabetical: picking [0] could treat
+                // the text table as the champion (spec R9).
+                if (Path.GetFileName(w).StartsWith("Global.", StringComparison.OrdinalIgnoreCase)) continue;
+                if (Path.GetFileName(w).StartsWith("sndfix.", StringComparison.OrdinalIgnoreCase)) continue;
+                champWad = w; break;
+            }
+            if (champWad == null) return;
+            string champ = Path.GetFileName(champWad);
             champ = champ.Substring(0, champ.Length - ".wad.client".Length);
             int num = skinId % 1000;
             if (num <= 0) return;
@@ -600,6 +599,11 @@ static class Injector
         foreach (var p in Process.GetProcessesByName("mod-tools")) {
             try { p.Kill(); Log("killed stray mod-tools pid={0}", p.Id); } catch { }
         }
+        // A previous runoverlay keeps its CreateFile hook installed: leaving it alive
+        // is the second reason a new pick still rendered the old skin (spec R10).
+        foreach (var p in Process.GetProcessesByName("runoverlay")) {
+            try { p.Kill(); Log("killed stray runoverlay pid={0}", p.Id); } catch { }
+        }
     }
 
     static long StartInjector(string overlay)
@@ -654,6 +658,19 @@ static class Injector
             if (!adm) Log("WARNING: not elevated - runoverlay cannot inject into the elevated game; Rose must launch this");
         } catch (Exception ex) { Log("elevation check failed: {0}", ex.Message); }
 
+        if (args.Length > 0 && args[0] == "--probe") {
+            var prof = Profile();
+            // UTF-8 regardless of the console code page: the game path is Chinese on
+            // the Tencent client, and the caller parses these lines as UTF-8.
+            var utf8 = new UTF8Encoding(false);
+            using (var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8)) {
+                stdout.AutoFlush = true;
+                foreach (string line in prof.Lines()) stdout.WriteLine(line);
+            }
+            LogProfile();
+            return prof.Complete ? 0 : 3;
+        }
+
         if (warm && args.Length >= 3) {
             int c, s;
             int.TryParse(args[1], out c); int.TryParse(args[2], out s);
@@ -678,20 +695,21 @@ static class Injector
         }
 
         string game = FindGameDir();
-        Log("game={0}", game);
-        Log("league root={0} lockfile={1}", LeagueRootFromConfig() ?? "?", FindLockfile() ?? "none");
-        Log("tools dir={0}", ToolsDir);
+        LogProfile();
         Directory.CreateDirectory(Work);
         Directory.CreateDirectory(OverlayCache);
 
         StartPushServer();
         StartWorker();
 
-        // Idle loop: poll LCU when credentials happen to be readable.
+        // Idle loop: poll LCU when credentials happen to be readable, and re-check
+        // whether Rose has since delivered a loading-name request for the skin we
+        // already injected (R7: the name usually arrives after the pick).
         string injectedFor = null;
         int beat = 0;
         while (!_stop) {
             Thread.Sleep(1500);
+            MaybeUpgradePending();
             string lockfile = FindLockfile();
             int champ = 0;
             if (lockfile != null) champ = ChampionInSelect(lockfile);
@@ -702,9 +720,33 @@ static class Injector
             if (!hist.TryGetValue(champ, out skin) || skin <= 0) continue;
             string key = champ + "/" + skin;
             if (key == injectedFor) continue;
-            lock (QueueLock) { Queue.Add(new KeyValuePair<string, int[]>(key, new[] { champ, skin })); }
+            Enqueue(champ, skin);       // same dedupe path as the push server (R14)
             injectedFor = key;
         }
         return 0;
+    }
+
+    // Rose builds the loading-name mod a few hundred ms after the push. When it lands
+    // for the skin currently injected, rebuild (new cache key, thanks to the extras
+    // signature) and re-inject so the loading screen shows the skin name.
+    static string _lastPendingSig;
+
+    static void MaybeUpgradePending()
+    {
+        string key = LastPushed;
+        if (string.IsNullOrEmpty(key)) return;
+        string[] parts = key.Split('/');
+        int champ, skin;
+        if (parts.Length != 2 || !int.TryParse(parts[0], out champ) || !int.TryParse(parts[1], out skin)) return;
+        var extras = ReadPendingExtras(champ, skin);
+        string sig = ExtrasSig8(extras);
+        if (sig.Length == 0 || sig == _lastPendingSig) return;
+        Thread.Sleep(300);                      // debounce: let Rose finish writing
+        _lastPendingSig = sig;
+        Log("loading name arrived: champ={0} skin={1} sig={2} - rebuilding", champ, skin, sig);
+        lock (QueueLock) {
+            Queue.Clear();
+            Queue.Add(new KeyValuePair<string, int[]>(key + "@" + sig, new[] { champ, skin }));
+        }
     }
 }

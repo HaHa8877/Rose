@@ -59,12 +59,13 @@ def _is_lockfile_candidate(path: Path) -> bool:
 
 
 def _common_lockfiles() -> List[Path]:
+    """Guessed locations, kept only for platforms whose install path is fixed.
+
+    Windows clients can live anywhere the user picked (WeGame, another drive,
+    a regional folder), so the configured ``clientPath`` and the folders a
+    lockfile was already seen in are the only sources there."""
     if os.name == "nt":
-        return [
-            Path("C:/Riot Games/League of Legends/lockfile"),
-            Path("C:/Program Files/Riot Games/League of Legends/lockfile"),
-            Path("C:/Program Files (x86)/Riot Games/League of Legends/lockfile"),
-        ]
+        return []
     return [
         Path("/Applications/League of Legends.app/Contents/LoL/lockfile"),
         Path.home() / ".local/share/League of Legends/lockfile",

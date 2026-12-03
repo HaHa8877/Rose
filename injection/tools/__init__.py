@@ -2,16 +2,12 @@
 # -*- coding: utf-8 -*-
 """
 Tools management package
-Detects the LTF injection runtime (built from native/ltf/) and LTK Manager
+Locates the cslol injector (RoseCslol.exe) that does the actual skin injection.
 """
 
-from .bridge import BridgeUnavailable, LtkBridge
-from .tools_manager import LTF_BRIDGE_DLL, LTF_LAUNCHER, ToolsManager
+from .tools_manager import INJECTOR_EXE, ToolsManager
 
 __all__ = [
-    'BridgeUnavailable',
-    'LtkBridge',
-    'LTF_BRIDGE_DLL',
-    'LTF_LAUNCHER',
+    'INJECTOR_EXE',
     'ToolsManager',
 ]

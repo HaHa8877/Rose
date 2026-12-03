@@ -16,21 +16,83 @@ only has to keep it running and stay alive for the duration of the match, so the
 overlay exists before the game reads its wads.
 """
 
+import json
+import os
+import shutil
 import subprocess
+import threading
 import time
+import zipfile
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from utils.core.logging import get_logger
 
+from ..loadingname.loading_name import build as build_loading_name, set_cslol_mode, set_locale_hint
+
 log = get_logger()
 
 INJECTOR_EXE = "RoseCslol.exe"
+
+#: Everything the injector and Rose share lives next to the user's Rose data.
+BRIDGE_DIR = Path(os.environ.get("LOCALAPPDATA", "")) / "Rose" / "cslol-bridge"
+WORK_MODS = BRIDGE_DIR / "work" / "mods"
+PENDING_FILE = BRIDGE_DIR / "pending.json"
+SKINS_DIR = Path(os.environ.get("LOCALAPPDATA", "")) / "Rose" / "skins"
+
+#: Client language discovered while building the loading-name mod (E2 ``locale``).
+_LAST_LOCALE: Optional[str] = None
+
+#: Monotonic counter: a thread whose generation is no longer current must not
+#: publish its payload, otherwise the older pick overwrites the newer one (R16).
+_NAME_GENERATION = 0
+_NAME_LOCK = threading.Lock()
+
+
+def _next_name_generation() -> int:
+    global _NAME_GENERATION
+    with _NAME_LOCK:
+        _NAME_GENERATION += 1
+        return _NAME_GENERATION
 
 
 def _candidate_paths(tools_dir: Path) -> List[Path]:
     bases = [tools_dir, tools_dir.parent, tools_dir.parent.parent, tools_dir.parent.parent.parent]
     return [base / "rose-cslol" / INJECTOR_EXE for base in bases]
+
+
+def _candidate_tools_dirs() -> List[Path]:
+    """Where the injector may live relative to Rose's own installation.
+
+    Frozen builds keep their sources in a zip, so the module path is useless
+    there: the executable's directory is the reliable anchor.
+    """
+    roots: List[Path] = []
+    override = os.environ.get("ROSE_CSLOL_TOOLS")
+    if override:
+        roots.append(Path(override))
+    try:
+        import sys
+
+        exe_dir = Path(sys.executable).parent
+        roots.extend([exe_dir / "_internal", exe_dir])
+    except Exception:
+        pass
+    try:
+        here = Path(__file__).resolve()
+        roots.extend([here.parent, here.parent.parent, here.parent.parent.parent,
+                      here.parent.parent.parent.parent])
+    except Exception:
+        pass
+    dirs: List[Path] = []
+    for root in roots:
+        for name in ("injection\\tools", "injection/tools"):
+            candidate = root / name
+            if candidate not in dirs:
+                dirs.append(candidate)
+        if root not in dirs:
+            dirs.append(root)
+    return dirs
 
 
 class CslolOverlayManager:
@@ -62,6 +124,41 @@ class CslolOverlayManager:
                 return candidate
         return None
 
+    @staticmethod
+    def _probe_paths_static() -> dict:
+        """Read the injector's ``--probe`` contract (spec 002 R8/E1).
+
+        Seven ``key=value`` lines; exit code 3 means "game or lockfile missing",
+        which is still a parseable answer, not an error.
+        """
+        cached = getattr(CslolOverlayManager, "_probe_cache", None)
+        if cached is not None:
+            return cached
+        result: dict = {}
+        for tools_dir in _candidate_tools_dirs():
+            exe = next((p for p in _candidate_paths(tools_dir) if p.is_file()), None)
+            if exe is None:
+                continue
+            try:
+                out = subprocess.run(
+                    [str(exe), "--probe"], capture_output=True, text=True, timeout=5,
+                    encoding="utf-8", errors="replace",
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except Exception:
+                continue
+            for line in (out.stdout or "").splitlines():
+                key, _, value = line.partition("=")
+                if key:
+                    result[key.strip()] = value.strip()
+            if result:
+                break
+        CslolOverlayManager._probe_cache = result
+        return result
+
+    def _probe_paths(self) -> dict:
+        return CslolOverlayManager._probe_paths_static()
+
     def _is_running(self) -> bool:
         if self._process is not None and self._process.poll() is None:
             return True
@@ -84,6 +181,181 @@ class CslolOverlayManager:
         self._pending_champion = champion_id
         if skin_id:
             log.info(f"[INJECT] cslol: pending skin {skin_id} (champion {champion_id})")
+            self._prepare_loading_name(skin_id, champion_id)
+
+    # -- loading screen name --------------------------------------------------
+
+    def _prepare_loading_name(self, skin_id: Optional[int], champion_id: Optional[int]) -> None:
+        """Hand the injector a mod that shows the skin's name on the loading screen.
+
+        This is the one thing the cslol bridge cannot do by itself: the name lives
+        in a text table that Rose knows how to edit (injection/loadingname), so
+        Rose builds a small extra mod and the injector merges it with the skin.
+        """
+        if champion_id is None or not skin_id:
+            return
+        thread = threading.Thread(
+            target=self._build_loading_name, args=(int(skin_id), int(champion_id)), daemon=True
+        )
+        thread.start()
+
+    def _build_loading_name(self, skin_id: int, champion_id: int) -> None:
+        generation = _next_name_generation()
+        try:
+            locale = self._client_locale()
+            global _LAST_LOCALE
+            if locale:
+                _LAST_LOCALE = locale
+                set_locale_hint(locale)
+            set_cslol_mode(True)
+            fantome = SKINS_DIR / str(champion_id) / str(skin_id) / f"{skin_id}.fantome"
+            if not fantome.is_file():
+                # No fantome means the skin was never imported: say so in Chinese and
+                # leave the current overlay alone instead of writing an empty pending
+                # (spec 002 US2 / FR-07).
+                log.warning(
+                    f"[INJECT] cslol: 皮肤未下载 skin={skin_id}（英雄 {champion_id}），请先在 Rose 里导入"
+                )
+                return
+            cache = WORK_MODS / f"rose_{skin_id}"
+            source = cache
+            temp: Optional[Path] = None
+            if not (cache / ".ok").is_file():
+                temp = WORK_MODS / f"_name_src_{skin_id}"
+                shutil.rmtree(temp, ignore_errors=True)
+                (temp / "WAD").mkdir(parents=True, exist_ok=True)
+                with zipfile.ZipFile(fantome) as archive:
+                    for entry in archive.namelist():
+                        if entry.lower().startswith("wad/") and entry.lower().endswith(".wad.client"):
+                            with archive.open(entry) as src, open(temp / "WAD" / Path(entry).name, "wb") as dst:
+                                shutil.copyfileobj(src, dst)
+                source = temp
+            try:
+                folder = build_loading_name(self.game_dir, WORK_MODS, source, skin_id)
+            finally:
+                if temp is not None:
+                    shutil.rmtree(temp, ignore_errors=True)
+            if generation != _NAME_GENERATION:
+                # A later pick finished first; its payload is the current truth.
+                log.info(f"[INJECT] cslol: loading name for {skin_id} discarded (newer pick pending)")
+                return
+            if folder:
+                self._pack_table_wad(WORK_MODS / folder, skin_id)
+            if generation != _NAME_GENERATION:
+                return
+            self._write_pending(champion_id, skin_id, [folder] if folder else [])
+        except Exception as exc:
+            log.warning(f"[INJECT] cslol: loading name skipped: {exc}")
+
+    def _pack_table_wad(self, mod_dir: Path, skin_id: int) -> None:
+        """Turn Rose's RAW/ string table into a wad mod the injector can merge.
+
+        cslol refuses a mod without a wad ("Failed to find base wad for: _raw"),
+        and the table lives in the client's language wad, so pack it into
+        WAD/Global.<locale>.wad.client and let the overlay replace that wad.
+        """
+        try:
+            raw = mod_dir / "RAW"
+            if not raw.is_dir():
+                return
+            tables = list(raw.glob("DATA/Menu/*/lol.stringtable"))
+            if not tables:
+                return
+            locale = tables[0].parent.name
+            injector = self.injector_path()
+            wad_make = (injector.parent if injector else self.tools_dir) / "wad-make.exe"
+            if not wad_make.is_file():
+                log.warning("[INJECT] cslol: wad-make.exe missing, loading name skipped")
+                return
+            stage = WORK_MODS.parent / f"wadstage_{skin_id}"
+            shutil.rmtree(stage, ignore_errors=True)
+            target = stage / "data" / "menu" / locale
+            target.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(tables[0], target / "lol.stringtable")
+            (mod_dir / "WAD").mkdir(parents=True, exist_ok=True)
+            out = mod_dir / "WAD" / f"Global.{locale}.wad.client"
+            result = subprocess.run([str(wad_make), str(stage), str(out)],
+                                    capture_output=True, text=True, timeout=120,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if result.returncode != 0 or not out.is_file():
+                log.warning(f"[INJECT] cslol: wad-make failed for the loading name: {result.stdout[-200:]}")
+                return
+            shutil.rmtree(raw, ignore_errors=True)
+            shutil.rmtree(stage, ignore_errors=True)
+            log.info(f"[INJECT] cslol: loading name packed into {out.name} ({out.stat().st_size:,} B)")
+        except Exception as exc:
+            log.warning(f"[INJECT] cslol: could not pack the loading name: {exc}")
+
+    @staticmethod
+    def _client_locale() -> Optional[str]:
+        """The client's UI language, read from the LCU API when it is up.
+
+        The game only ships a handful of language wads and Tencent's client keeps
+        its locale out of the file Rose looks at, so ask the client itself. The
+        lockfile comes from the injector's own path profile (``--probe``) instead of
+        a directory list hardcoded for one machine (spec 002 US1/R4).
+        """
+        candidates: List[Path] = []
+        try:
+            probe = CslolOverlayManager._probe_paths_static()
+            lockfile = probe.get("lockfile")
+            if lockfile:
+                candidates.append(Path(lockfile))
+        except Exception:
+            pass
+        if not candidates:
+            log.info("[INJECT] cslol: no lockfile from --probe, the loading name keeps the default locale")
+            return None
+        for lockfile in candidates:
+            if not lockfile.is_file():
+                continue
+            try:
+                parts = lockfile.read_text(encoding="utf-8", errors="replace").split(":")
+                port, password = int(parts[2]), parts[3]
+            except (OSError, ValueError, IndexError):
+                continue
+            try:
+                import urllib3
+                import requests
+
+                urllib3.disable_warnings()
+                response = requests.get(
+                    f"https://127.0.0.1:{port}/riotclient/region-locale",
+                    auth=("riot", password), verify=False, timeout=2,
+                )
+                if response.ok:
+                    locale = (response.json() or {}).get("locale")
+                    if locale:
+                        log.info(f"[INJECT] cslol: client locale {locale}")
+                        return locale
+            except Exception:
+                continue
+        return None
+
+    @staticmethod
+    def _write_pending(champion_id: int, skin_id: int, extras: List[str]) -> None:
+        """Publish the extras for one pick (E2 ``LoadingNameRequest``, R6/R16).
+
+        ``version`` lets the injector reject pre-002 payloads, and ``builtAt`` makes
+        a stale file obvious in the log. The write is atomic: a concurrent rebuild
+        must never observe half a JSON document.
+        """
+        try:
+            BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "version": 2,
+                "champ": champion_id,
+                "skin": skin_id,
+                "locale": _LAST_LOCALE or "unknown",
+                "extras": extras,
+                "builtAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+            tmp = PENDING_FILE.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(payload), encoding="utf-8")
+            os.replace(tmp, PENDING_FILE)
+            log.info(f"[INJECT] cslol: loading name mods for {skin_id}: {extras or 'none'}")
+        except Exception as exc:
+            log.warning(f"[INJECT] cslol: could not write pending.json: {exc}")
 
     def start_patcher_early(self) -> None:
         """Bring the injector up while the loadout countdown runs, so the

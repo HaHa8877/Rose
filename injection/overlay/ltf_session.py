@@ -115,7 +115,7 @@ def launcher_log_paths() -> tuple:
     into its own log, so a report has them (#478)."""
     return (
         ltk_logs_dir() / "ltk_launcher.log",
-        Path(r"C:\Users\Public\ltk_launcher.log"),
+        Path(os.environ.get("PUBLIC") or tempfile.gettempdir()) / "ltk_launcher.log",
         Path(tempfile.gettempdir()) / "ltk_launcher.log",
     )
 

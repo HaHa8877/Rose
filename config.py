@@ -42,7 +42,7 @@ def get_config_file_path() -> Path:
 
 # config.ini is shared with the Pengu loader and core.dll, which use the Windows
 # INI API: a file without BOM is read and written in the ANSI code page. Writing
-# UTF-8 garbled non-ASCII paths for core.dll (loaderpath under C:\Users\José),
+# UTF-8 garbled non-ASCII paths for core.dll (a loaderpath with an accent),
 # which then found no plugins.
 _CONFIG_ENCODING = "mbcs" if sys.platform == "win32" else "utf-8"
 
