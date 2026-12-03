@@ -1,4 +1,4 @@
-﻿;  Rose 换肤版 1.5.10 —— Inno Setup 脚本（单文件 setup.exe）
+;  Rose 换肤版 1.5.10 —— Inno Setup 脚本（单文件 setup.exe）
 ;  由 build-inno.ps1 调用，可用 -SRC / -OUT / -VER 覆盖默认值。
 ;  生产/测试分离：test/tests/__pycache__/.git/config/datastore/logs/overlay
 ;  以及 *.py *.cs *.log *test* *.bak* selftest.ps1 等开发文件一律不进包。
@@ -85,6 +85,12 @@ Filename: "cmd.exe"; Parameters: "/c if not exist ""{app}\_internal\injection\to
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; \
     Flags: nowait postinstall skipifsilent
 
+[UninstallRun]
+; Pengu Loader 的 core.dll 被英雄联盟客户端加载着时，卸载器删不掉那个目录，
+; 于是留下半个 _internal。先把 Rose、注入器和 Pengu Loader 全关掉。
+Filename: "{cmd}"; Parameters: "/c taskkill /f /im Rose.exe >nul 2>&1 & taskkill /f /im RoseCslol.exe >nul 2>&1 & taskkill /f /im ""Pengu Loader.exe"" >nul 2>&1 & exit /b 0"; \
+    Flags: runhidden waituntilterminated; RunOnceId: "StopRoseProcesses"
+
 [UninstallDelete]
 ; 这个文件是 [Run] 里用 mklink 建的硬链接，卸载器不认识它，必须显式删
 Type: files; Name: "{app}\_internal\injection\tools\hashes.game.txt"
@@ -92,6 +98,10 @@ Type: files; Name: "{app}\_internal\injection\tools\hashes.game.txt"
 Type: filesandordirs; Name: "{app}\_internal\logs"
 Type: filesandordirs; Name: "{app}\_internal\overlay"
 Type: filesandordirs; Name: "{app}\_internal\ltf_staging"
+; 兜底：运行时在包内写过的 config/datastore/mods，以及被占用而没删掉的残留，
+; 统一在卸载末尾清空 _internal（{app} 本身若已空也会被卸载器删除）
+Type: filesandordirs; Name: "{app}\_internal"
+Type: dirifempty; Name: "{app}"
 
 [Code]
 function InitializeSetup(): Boolean;
