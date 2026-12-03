@@ -1,4 +1,4 @@
-﻿// Rose 换肤桥 —— Pengu Loader 插件（无界面）
+// Rose 换肤桥 —— Pengu Loader 插件（无界面）
 // 两件事：
 //   1. 盯住选人阶段，把当前英雄 + 选中的皮肤推给注入器
 //      （http://127.0.0.1:47312/?champ=&skin=）。注入器只用 Rose 本地皮肤库
@@ -12,6 +12,15 @@
   let championId = 0;
   let skinId = 0;
   let phase = "";
+  // Rose keeps forcing the client back to the base skin, so the session's
+  // selectedSkinId is almost always 0. Whatever the player clicks in the
+  // carousel therefore only shows up in the PUT we see on the way out; remember
+  // it and keep pushing it for as long as champion select lasts.
+  let userPick = 0;
+
+  function isBaseSkin(sid) {
+    return !sid || sid % 1000 === 0;
+  }
 
   // ---------- 观察 LCU ----------
   function patchFetch() {
@@ -19,6 +28,24 @@
     window.__roseSkinPatched = true;
     const orig = window.fetch;
     window.fetch = async function (input, init) {
+      try {
+        const url = typeof input === "string" ? input : (input && input.url) || "";
+        const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
+        if (method !== "GET" && url.includes("/lol-champ-select/v1/session") && url.includes("selection")) {
+          const body = init && init.body;
+          if (body) {
+            const m = /"selectedSkinId"\s*:\s*(\d+)/.exec(String(body));
+            if (m) {
+              const picked = Number(m[1]);
+              if (!isBaseSkin(picked) && picked !== userPick) {
+                userPick = picked;
+                log("player picked", championId, picked);
+                push(championId, picked);
+              }
+            }
+          }
+        }
+      } catch (e) { /* ignore */ }
       const res = await orig.apply(this, arguments);
       try {
         const url = typeof input === "string" ? input : (input && input.url) || "";
@@ -59,10 +86,20 @@
       const cid = mine && Number(mine.championId || 0);
       const sid = mine && Number(mine.selectedSkinId || 0);
       const champChanged = cid && cid !== championId;
-      const skinChanged = sid && sid !== skinId;
-      if (champChanged) championId = cid;
-      if (skinChanged) skinId = sid;
-      if (champChanged || skinChanged) push(championId, skinId);
+      if (champChanged) {
+        championId = cid;
+        userPick = 0;                      // new champion, new selection
+      }
+      if (!isBaseSkin(sid) && sid !== skinId) {
+        skinId = sid;
+        userPick = sid;                    // the client kept our pick: trust it
+      }
+      // While the client shows the base skin, the pick we saw on the way out is
+      // still what the player wants, so push that instead of 0.
+      const target = isBaseSkin(skinId) ? userPick : skinId;
+      if (champChanged || target !== skinId || (!isBaseSkin(userPick) && sid !== userPick)) {
+        push(championId, target || 0);
+      }
     } catch (e) { log("session parse fail", e); }
   }
 
