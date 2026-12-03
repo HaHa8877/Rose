@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/HaHa8877/Rose/schemas/data-manifest.schema.json",
+  "title": "Rose Data Manifest",
+  "description": "发布端数据清单：声明某游戏客户端构建号可用的资源索引资产。客户端只读。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "clientBuild", "index"],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "清单结构版本；客户端不认识即拒绝更新"
+    },
+    "clientBuild": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+\\.\\d+$",
+      "description": "索引适配的游戏客户端文件构建号，如 16.23.840.6595"
+    },
+    "index": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asset", "url", "size", "sha256", "generatedAt"],
+      "properties": {
+        "asset": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+\\.zip$",
+          "description": "Release 资产文件名，必须 ASCII"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://",
+          "description": "资产绝对下载地址"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "解压后 hashes.game.txt 的字节数"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "解压后内容的 SHA-256"
+        },
+        "generatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "索引生成时间（ISO-8601 带时区）"
+        },
+        "compressedSize": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "可选：zip 体积，用于下载进度与磁盘预估"
+        },
+        "compression": {
+          "type": "string",
+          "enum": ["zip"],
+          "default": "zip"
+        }
+      }
+    },
+    "minAppVersion": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "可选：低于此版本的客户端必须先升级软件本体"
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "可选：给用户看的更新说明"
+    }
+  }
+}

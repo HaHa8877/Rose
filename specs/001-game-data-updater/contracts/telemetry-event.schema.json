@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/HaHa8877/Rose/schemas/telemetry-event.schema.json",
+  "title": "Rose Telemetry Event",
+  "description": "单条上报事件，落本地 JSONL（一行一条）。仅四类事件，禁止采集可识别个人身份的信息。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "ts", "appVersion"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "enum": ["install", "skin_applied", "skin_failed", "data_updated"],
+      "description": "事件类型；只有这四类，不接受自定义"
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "description": "发生时刻，本地时钟，ISO-8601 带时区"
+    },
+    "appVersion": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "来自 config.APP_VERSION，用于按版本分桶"
+    },
+    "clientBuild": {
+      "type": "string",
+      "pattern": "^(\\d+\\.\\d+\\.\\d+\\.\\d+)?$",
+      "description": "游戏客户端构建号；未安装游戏时为空串"
+    },
+    "os": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "粗粒度系统标识，如 Windows 11 26100"
+    },
+    "champion": {
+      "type": "string",
+      "maxLength": 32,
+      "description": "仅 skin_applied / skin_failed"
+    },
+    "skinId": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "仅 skin_applied / skin_failed"
+    },
+    "failureStage": {
+      "type": "string",
+      "enum": ["injector_launch", "overlay_build", "wad_redirect", "version_mismatch"],
+      "description": "仅 skin_failed；把这些环节之外的失败统一记为 overlay_build"
+    },
+    "durationMs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "仅 skin_applied，从注入开始到资源改道确认"
+    },
+    "detail": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "自由文本摘要；写入前必须脱敏（C:\\Users\\<name> → C:\\Users\\*）"
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "name": { "const": "skin_failed" } }, "required": ["name"] },
+      "then": { "required": ["failureStage"] }
+    },
+    {
+      "if": { "properties": { "name": { "const": "skin_applied" } }, "required": ["name"] },
+      "then": { "required": ["champion", "skinId"] }
+    }
+  ]
+}
