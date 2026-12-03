@@ -180,6 +180,36 @@ static class Injector
 
     // ---- pending.json: extras Rose built for the current pick -----------------
 
+    // ---- historic.json: the pick Rose will inject -----------------------------
+
+    // Rose's Python side decides which skin to inject from historic.json. The bridge
+    // learns the player's carousel click first, so writing that pick back is what makes
+    // Rose build the loading-screen name for it (it is the only code path that can
+    // produce the stringtable mod).
+    static void SaveHistoric(int champ, int skin)
+    {
+        try {
+            var map = ReadHistoric();
+            int old;
+            if (map.TryGetValue(champ, out old) && old == skin) return;
+            map[champ] = skin;
+            var sb = new StringBuilder("{\n");
+            bool first = true;
+            foreach (var kv in map) {
+                if (!first) sb.Append(",\n");
+                first = false;
+                sb.Append("  \"").Append(kv.Key).Append("\": ").Append(kv.Value);
+            }
+            sb.Append("\n}\n");
+            string f = Path.Combine(RoseDir, "historic.json");
+            string tmp = f + ".tmp";
+            File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
+            if (File.Exists(f)) File.Delete(f);
+            File.Move(tmp, f);
+            Log("historic: champ={0} -> skin={1} (Rose will build the loading name)", champ, skin);
+        } catch (Exception ex) { Log("historic write failed: {0}", ex.Message); }
+    }
+
     static void LogPendingStale(string reason)
     {
         string sig = null;
@@ -287,17 +317,17 @@ static class Injector
 
     static string Enqueue(int champ, int skin)
     {
-        bool auto = false;
+        // No library scan, no "newest skin" fallback: the injector only applies a skin
+        // the player actually chose (carousel click, Rose's memory or pending.json).
         // A pick that came from the carousel is the player's own choice: remember it
         // for this champion so the "base skin" polls that follow cannot replace it
         // with the newest file in the library.
-        if (skin > 0 && skin % 1000 != 0) { _userChamp = champ; _userSkin = skin; }
+        if (skin > 0 && skin % 1000 != 0) { _userChamp = champ; _userSkin = skin; SaveHistoric(champ, skin); }
         if (skin <= 0) {
             if (_userChamp == champ && _userSkin > 0) skin = _userSkin;
             else {
                 var hist = ReadHistoric();
                 if (!hist.TryGetValue(champ, out skin)) skin = 0;
-                if (skin <= 0) { skin = NewestLocalSkin(champ); auto = true; }
             }
         }
         // skin % 1000 == 0 is the base skin: champ-select reports it whenever the
@@ -334,7 +364,6 @@ static class Injector
         if (skin <= 0) return "no-skin";
         string key = champ + "/" + skin;
         if (key != LastPushed) {
-            if (auto) Log("no Rose selection for champ {0} - auto skin={1}", champ, skin);
             Log("push: champ={0} skin={1}", champ, skin);
             LastPushed = key;
         }
