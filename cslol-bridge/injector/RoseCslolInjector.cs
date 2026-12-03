@@ -317,6 +317,11 @@ static class Injector
 
     static string Enqueue(int champ, int skin)
     {
+        // The champion is known before the skin is chosen, so the expensive part of the
+        // sound fix (extracting the champion's game wad) starts right here, in the
+        // background, instead of sitting on the injection path 15 s later.
+        WarmChampion(champ);
+
         // No library scan, no "newest skin" fallback: the injector only applies a skin
         // the player actually chose (carousel click, Rose's memory or pending.json).
         // A pick that came from the carousel is the player's own choice: remember it
@@ -502,12 +507,62 @@ static class Injector
             return null;
         }
 
+        // The skin itself is built once per (champion, skin) and never rebuilt: the
+        // loading-screen name used to change the cache key, which forced mkoverlay to
+        // rewrite the champion's 60-100 MB wad every time the name arrived late.
+        string baseDir = BuildBaseOverlay(championId, skinId, fantome);
+        if (baseDir == null) return null;
+
         var extras = ReadPendingExtras(championId, skinId);
         string sig = ExtrasSig8(extras);
-        string cached = CacheDir(championId, skinId, sig);
+        if (sig.Length == 0) return baseDir;
+        string nameMarker = Path.Combine(baseDir, ".name-" + sig);
+        if (!File.Exists(nameMarker)) {
+            if (MergeLoadingName(championId, skinId, extras, sig, baseDir))
+                File.WriteAllText(nameMarker, sig);
+        }
+        return baseDir;
+    }
+
+    // A name-only overlay is tiny (one localized wad), so merging it into the finished
+    // skin overlay costs a file copy instead of a full rebuild.
+    static bool MergeLoadingName(int championId, int skinId, List<string> extras, string sig, string baseDir)
+    {
+        if (extras.Count == 0) return false;
+        string game = FindGameDir();
+        if (game == null || !File.Exists(ModTools)) return false;
+        string nameMod = "namemod_" + skinId;
+        string nameModDir = Path.Combine(Work, "mods", nameMod);
+        try {
+            if (Directory.Exists(nameModDir)) Directory.Delete(nameModDir, true);
+            Directory.CreateDirectory(nameModDir);
+            ApplyLoadingName(nameModDir, extras);
+            string outDir = Path.Combine(OverlayCache, championId.ToString(), skinId + "-name-" + sig);
+            if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
+            int rc = RunTool(ModTools, string.Format(
+                "mkoverlay mods \"{0}\" --game:\"{1}\" --mods:{2} --noTFT --ignoreConflict",
+                outDir, game, nameMod), Work, 180);
+            Log("loading name: mkoverlay exit={0}", rc);
+            string src = Path.Combine(outDir, "DATA", "FINAL", "Localized");
+            if (!Directory.Exists(src)) { Log("loading name: no localized wad produced"); return false; }
+            string dst = Path.Combine(baseDir, "DATA", "FINAL", "Localized");
+            Directory.CreateDirectory(dst);
+            int copied = 0;
+            foreach (string f in Directory.GetFiles(src)) {
+                File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), true);
+                Log("loading name: merged {0}", Path.GetFileName(f));
+                copied++;
+            }
+            return copied > 0;
+        } catch (Exception ex) { Log("loading name merge failed: {0}", ex.Message); return false; }
+    }
+
+    static string BuildBaseOverlay(int championId, int skinId, string fantome)
+    {
+        string cached = CacheDir(championId, skinId, "");
         string marker = Path.Combine(cached, ".ok");
         if (File.Exists(marker) && Directory.Exists(Path.Combine(cached, "DATA"))) {
-            Log("overlay cache hit champ={0} skin={1} sig={2}", championId, skinId, sig.Length == 0 ? "none" : sig);
+            Log("overlay cache hit champ={0} skin={1}", championId, skinId);
             return cached;
         }
 
@@ -517,11 +572,7 @@ static class Injector
                 string modName = "rose_" + skinId;
                 string modDir = Path.Combine(Work, "mods", modName);
                 string modMarker = Path.Combine(modDir, ".ok");
-                // cslol only accepts a mod that carries a wad, so Rose's extras are
-                // folded into the skin's mod instead of being merged as their own.
-                string signature = ExtrasSignature(extras);
-                string stamped = File.Exists(modMarker) ? File.ReadAllText(modMarker) : "";
-                if (stamped != signature) {
+                if (!File.Exists(modMarker) || !Directory.Exists(Path.Combine(modDir, "WAD"))) {
                     if (Directory.Exists(modDir)) Directory.Delete(modDir, true);
                     Directory.CreateDirectory(modDir);
                     string stage = Path.Combine(Work, "stage_" + skinId);
@@ -538,14 +589,9 @@ static class Injector
                             File.Copy(f, Path.Combine(modDir, "META", Path.GetFileName(f)), true);
                     }
                     Directory.Delete(stage, true);
-                    ApplyLoadingName(modDir, extras);
                     ApplySoundFix(modDir, skinId);
-                    File.WriteAllText(modMarker, signature);
+                    File.WriteAllText(modMarker, "base");
                 }
-
-                if (extras.Count > 0) Log("extras from Rose: {0}", string.Join(",", extras.ToArray()));
-                var wanted = new List<string> { modName };
-                if (extras.Count > 0) Log("mod folder now carries {0}", signature);
 
                 string game = FindGameDir();
                 if (game == null) { Log("game dir not found (check leaguepath in %LOCALAPPDATA%\\Rose\\config.ini)"); return null; }
@@ -555,8 +601,8 @@ static class Injector
                 Directory.CreateDirectory(Path.GetDirectoryName(cached));
                 int rc = RunTool(ModTools, string.Format(
                     "mkoverlay mods \"{0}\" --game:\"{1}\" --mods:{2} --noTFT --ignoreConflict",
-                    cached, game, string.Join(",", wanted.ToArray())), Work, 300);
-                Log("mkoverlay exit={0} sig={1}", rc, sig.Length == 0 ? "none" : sig);
+                    cached, game, modName), Work, 300);
+                Log("mkoverlay exit={0}", rc);
                 if (!Directory.Exists(Path.Combine(cached, "DATA", "FINAL", "Champions"))) {
                     Log("overlay not produced");
                     return null;
@@ -567,6 +613,7 @@ static class Injector
                 // the freshly built overlay instead of copying 100+ MB every build.
                 try {
                     MirrorOverlay(cached, Overlay);
+
                 } catch (Exception ex) { Log("overlay mirror failed: {0}", ex.Message); }
 
                 return cached;
@@ -664,6 +711,92 @@ static class Injector
         }
     }
 
+    // Extracting the champion's 60-100 MB wad for the sound fix was the single slowest
+    // step (12-15 s) and it only depends on the champion, not the skin. The bridge
+    // reports the champion as soon as it is hovered, so that work is started there and
+    // is usually finished before the player picks a skin.
+    static void WarmChampion(int championId)
+    {
+        if (championId <= 0 || _warmedChamp == championId) return;
+        _warmedChamp = championId;
+        var th = new Thread(delegate () {
+            try {
+                string champ = ChampionName(championId);
+                if (champ == null) { Log("prefetch: no name for champion {0}", championId); return; }
+                if (EnsureChampionBanks(champ) != null) Log("prefetch: champion {0} ({1}) ready", championId, champ);
+            } catch (Exception ex) { Log("prefetch failed: {0}", ex.Message); }
+        });
+        th.IsBackground = true;
+        th.Start();
+    }
+
+    static int _warmedChamp;
+
+    static string ChampionName(int championId)
+    {
+        try {
+            string f = Path.Combine(ToolsDir, "champions.json");
+            if (!File.Exists(f)) return null;
+            string json = File.ReadAllText(f, Encoding.UTF8);
+            // champions.json is {"akali":84, ...} - name first, id second. The game wad is
+            // <Name>.wad.client, and Windows paths are case-insensitive, so the lower-case
+            // key is enough to find it.
+            int idx = 0;
+            while (true) {
+                int q1 = json.IndexOf('"', idx);
+                if (q1 < 0) break;
+                int q2 = json.IndexOf('"', q1 + 1);
+                if (q2 < 0) break;
+                int colon = json.IndexOf(':', q2 + 1);
+                if (colon < 0) break;
+                int end = colon + 1;
+                while (end < json.Length && (json[end] == ' ' || json[end] == '\t')) end++;
+                int num = 0, digits = 0;
+                while (end < json.Length && json[end] >= '0' && json[end] <= '9') {
+                    num = num * 10 + (json[end] - '0'); end++; digits++;
+                }
+                if (digits > 0 && num == championId) return json.Substring(q1 + 1, q2 - q1 - 1);
+                idx = colon + 1;
+            }
+            return null;
+        } catch { return null; }
+    }
+
+    // Returns the folder holding the champion's sound banks, extracting the game wad
+    // once per champion. null means the banks are unavailable (no wad / no tool).
+    static string EnsureChampionBanks(string champ)
+    {
+        string bankCache = Path.Combine(Work, "game", champ);
+        string marker = Path.Combine(bankCache, ".done");
+        if (File.Exists(marker)) return bankCache;
+        lock (BankLock) {
+            if (File.Exists(marker)) return bankCache;
+            if (Directory.Exists(bankCache)) Directory.Delete(bankCache, true);
+            string tmp = Path.Combine(Work, "game-tmp", champ);
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+            Directory.CreateDirectory(tmp);
+            string game = FindGameDir();
+            string gwad = Path.Combine(game ?? "", "DATA", "FINAL", "Champions", champ + ".wad.client");
+            if (!File.Exists(gwad)) { Log("soundfix: no game wad {0}", gwad); return null; }
+            if (!File.Exists(WadExtract)) { Log("soundfix skipped: missing tool {0}", WadExtract); return null; }
+            Log("soundfix: extracting {0}", Path.GetFileName(gwad));
+            if (RunTool(WadExtract, "\"" + gwad + "\" \"" + tmp + "\"", ToolsDir) != 0) return null;
+            Directory.CreateDirectory(bankCache);
+            int kept = 0;
+            foreach (string f in Directory.GetFiles(tmp, "*_sfx_*.bnk", SearchOption.AllDirectories)) {
+                File.Copy(f, Path.Combine(bankCache, Path.GetFileName(f)), true);
+                kept++;
+            }
+            Directory.Delete(tmp, true);
+            Log("soundfix: kept {0} sound banks for {1}", kept, champ);
+            if (kept == 0) return null;
+            File.WriteAllText(marker, "1");
+            return bankCache;
+        }
+    }
+
+    static readonly object BankLock = new object();
+
     // Sound fix, now with a per-skin result cache: building sndfix.wad.client used
     // to re-extract the champion's whole wad on every pick (10-20 s).
     static void ApplySoundFix(string modDir, int skinId)
@@ -697,30 +830,10 @@ static class Injector
                 return;
             }
 
-            string bankCache = Path.Combine(Work, "game", champ);
-            string marker = Path.Combine(bankCache, ".done");
-            if (!File.Exists(marker)) {
-                if (Directory.Exists(bankCache)) Directory.Delete(bankCache, true);
-                string tmp = Path.Combine(Work, "game-tmp", champ);
-                if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-                Directory.CreateDirectory(tmp);
-                string game = FindGameDir();
-                string gwad = Path.Combine(game ?? "", "DATA", "FINAL", "Champions", champ + ".wad.client");
-                if (!File.Exists(gwad)) { Log("soundfix: no game wad {0}", gwad); return; }
-                if (!File.Exists(WadExtract)) { Log("soundfix skipped: missing tool {0}", WadExtract); return; }
-                Log("soundfix: extracting {0}", Path.GetFileName(gwad));
-                if (RunTool(WadExtract, "\"" + gwad + "\" \"" + tmp + "\"", ToolsDir) != 0) return;
-                Directory.CreateDirectory(bankCache);
-                int kept = 0;
-                foreach (string f in Directory.GetFiles(tmp, "*_sfx_*.bnk", SearchOption.AllDirectories)) {
-                    File.Copy(f, Path.Combine(bankCache, Path.GetFileName(f)), true);
-                    kept++;
-                }
-                Directory.Delete(tmp, true);
-                Log("soundfix: kept {0} sound banks for {1}", kept, champ);
-                if (kept == 0) return;
-                File.WriteAllText(marker, "1");
-            }
+            // Usually finished already: the bridge reports the hovered champion and
+            // WarmChampion extracts these banks while the player is still choosing.
+            string bankCache = EnsureChampionBanks(champ);
+            if (bankCache == null) return;
 
             string want = low + "_skin" + num.ToString("D2") + "_sfx_audio.bnk";
             string hit = null;
