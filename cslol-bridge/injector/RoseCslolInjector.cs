@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -44,6 +44,12 @@ static class Injector
     // champ select, so a repeated complaint is collapsed to one line per revision.
     static string LastStaleNotice = null;
     static string LastMissingSkin = null;
+
+    // champ/skin -> the names the client showed, so a missing .fantome can be
+    // fetched from the public skin mirror instead of substituting another skin.
+    static readonly Dictionary<string, string[]> Names = new Dictionary<string, string[]>();
+    static readonly HashSet<string> DownloadTried = new HashSet<string>();
+    const string SkinMirror = "https://raw.githubusercontent.com/darkseal-org/lol-skins/main/skins/";
     static volatile bool _stop;
     static bool _loggedProfile;
     static StreamWriter _logWriter;
@@ -252,6 +258,10 @@ static class Injector
                     if (ctx.Request.HttpMethod == "OPTIONS") { ctx.Response.StatusCode = 204; ctx.Response.Close(); continue; }
                     int champ = QueryInt(ctx.Request.Url.Query, "champ");
                     int skin = QueryInt(ctx.Request.Url.Query, "skin");
+                    string champName = QueryStr(ctx.Request.Url.Query, "champname");
+                    string skinName = QueryStr(ctx.Request.Url.Query, "skinname");
+                    if (champ > 0 && skin > 0 && (champName.Length > 0 || skinName.Length > 0))
+                        RememberNames(champ, skin, champName, skinName);
                     // Reply first, build later: mkoverlay took 10-25 s and the client's
                     // fetch gave up long before that, so the second pick was lost.
                     string body = "ok";
@@ -341,6 +351,88 @@ static class Injector
     // The cache folder carries the extras signature: a skin built without a name
     // must never be reused for the same skin once the name arrives (that was the
     // "loading screen keeps the champion name" bug).
+    static string QueryStr(string query, string key)
+    {
+        if (query == null) return "";
+        foreach (string kv in query.TrimStart('?').Split('&')) {
+            int eq = kv.IndexOf('=');
+            if (eq <= 0) continue;
+            if (kv.Substring(0, eq) != key) continue;
+            return Uri.UnescapeDataString(kv.Substring(eq + 1).Replace("+", " "));
+        }
+        return "";
+    }
+
+    static void RememberNames(int champ, int skin, string champName, string skinName)
+    {
+        string key = champ + "/" + skin;
+        string[] old;
+        if (Names.TryGetValue(key, out old) && old[0] == champName && old[1] == skinName) return;
+        Names[key] = new[] { champName, skinName };
+        if (old == null) Log("names: champ={0} skin={1} champname={2} skinname={3}", champ, skin, champName, skinName);
+        else Log("names changed: champ={0} skin={1} -> {2}", champ, skin, skinName);
+        DownloadTried.Remove(key);
+    }
+
+    static void RawGet(string url, string dest, string proxyUrl)
+    {
+        try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11; } catch { }
+        var req = (HttpWebRequest)WebRequest.Create(url);
+        req.UserAgent = "Rose-cslol";
+        req.Timeout = 60000;
+        req.ReadWriteTimeout = 60000;
+        if (proxyUrl != null) req.Proxy = new WebProxy(proxyUrl);
+        using (var resp = req.GetResponse())
+        using (var src = resp.GetResponseStream())
+        using (var dst = File.Create(dest)) src.CopyTo(dst);
+    }
+
+    static bool TryDownloadSkin(int championId, int skinId)
+    {
+        string key = championId + "/" + skinId;
+        string[] names;
+        if (!Names.TryGetValue(key, out names)) return false;
+        string champFolder = names[0] ?? "";
+        string skinName = names[1] ?? "";
+        if (champFolder.Length == 0 || skinName.Length == 0) return false;
+        if (!DownloadTried.Add(key)) return false;
+        string url = SkinMirror + Uri.EscapeDataString(champFolder) + "/" + Uri.EscapeDataString(skinName) + ".zip";
+        string destDir = Path.Combine(RoseDir, "skins", championId.ToString(), skinId.ToString());
+        string dest = Path.Combine(destDir, skinId + ".fantome");
+        string tmp = dest + ".part";
+        try {
+            Directory.CreateDirectory(destDir);
+            try {
+                RawGet(url, tmp, null);
+            } catch (Exception first) {
+                // Many players can only reach raw.githubusercontent.com through the
+                // system proxy, so retry through it (and through HTTPS_PROXY when set).
+                string proxy = Environment.GetEnvironmentVariable("HTTPS_PROXY");
+                if (string.IsNullOrEmpty(proxy)) proxy = Environment.GetEnvironmentVariable("https_proxy");
+                if (string.IsNullOrEmpty(proxy)) {
+                    var sys = WebRequest.GetSystemWebProxy();
+                    var probe = sys.GetProxy(new Uri(url));
+                    if (probe != null && probe != new Uri(url)) proxy = probe.ToString();
+                }
+                if (string.IsNullOrEmpty(proxy)) throw new Exception(first.Message + " (no proxy to retry)");
+                Log("skin download retrying through proxy {0}", proxy);
+                RawGet(url, tmp, proxy);
+            }
+            long size = new FileInfo(tmp).Length;
+            if (size < 512) throw new Exception("file too small: " + size + " B");
+            if (File.Exists(dest)) File.Delete(dest);
+            File.Move(tmp, dest);
+            Log("skin downloaded: {0} ({1} B) -> {2}", url, size, dest);
+            Log("皮肤已下载 skin={0}（英雄 {1}）：{2}", skinId, championId, skinName);
+            return true;
+        } catch (Exception ex) {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            Log("skin download failed: {0} ({1})", url, ex.Message);
+            Log("皮肤下载失败 skin={0}：{1}", skinId, ex.Message);
+            return false;
+        }
+    }
+
     static string CacheDir(int champ, int skin, string extrasSig)
     {
         string dir = Path.Combine(OverlayCache, champ.ToString(), skin.ToString());
@@ -363,11 +455,11 @@ static class Injector
     static string BuildOverlay(int championId, int skinId)
     {
         string fantome = Path.Combine(RoseDir, "skins", championId.ToString(), skinId.ToString(), skinId + ".fantome");
+        if (!File.Exists(fantome) && TryDownloadSkin(championId, skinId))
+            fantome = Path.Combine(RoseDir, "skins", championId.ToString(), skinId.ToString(), skinId + ".fantome");
         if (!File.Exists(fantome)) {
-            // Never substitute another skin: the pick that reaches here is the one
-            // Rose recorded, and swapping it for "the newest local one" is why a
-            // second pick used to show the first skin.
-            // The pick is not in Rose's library, so fall back to the newest skin Rose
+            // The pick is not in Rose's library: fetch it from the public mirror when the
+            // client told us which skin it is, otherwise fall back to the newest skin Rose
             // does have for this champion (the original Rose behaviour). The zoom is
             // logged as a substitution, so a wrong-looking skin is never silent.
             int fallback = NewestLocalSkin(championId);
