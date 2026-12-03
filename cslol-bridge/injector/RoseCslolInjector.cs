@@ -288,10 +288,17 @@ static class Injector
     static string Enqueue(int champ, int skin)
     {
         bool auto = false;
+        // A pick that came from the carousel is the player's own choice: remember it
+        // for this champion so the "base skin" polls that follow cannot replace it
+        // with the newest file in the library.
+        if (skin > 0 && skin % 1000 != 0) { _userChamp = champ; _userSkin = skin; }
         if (skin <= 0) {
-            var hist = ReadHistoric();
-            if (!hist.TryGetValue(champ, out skin)) skin = 0;
-            if (skin <= 0) { skin = NewestLocalSkin(champ); auto = true; }
+            if (_userChamp == champ && _userSkin > 0) skin = _userSkin;
+            else {
+                var hist = ReadHistoric();
+                if (!hist.TryGetValue(champ, out skin)) skin = 0;
+                if (skin <= 0) { skin = NewestLocalSkin(champ); auto = true; }
+            }
         }
         // skin % 1000 == 0 is the base skin: champ-select reports it whenever the
         // selection has not been forced through the LCU yet.
@@ -301,6 +308,7 @@ static class Injector
             // memory is the only place the real pick can come from when no name request
             // has been written yet.
             int pick = ReadPendingSkin(champ);
+            if (pick <= 0 && _userChamp == champ) pick = _userSkin;
             if (pick <= 0) {
                 var hist = ReadHistoric();
                 int remembered;
@@ -374,6 +382,13 @@ static class Injector
                     if (ov == null) continue;
                     sw.Stop();
                     if (key == LastInjected) continue;
+                    if (_gameLive) {
+                        // Killing the hooked runoverlay would drop the skin the running
+                        // game already loaded, so a late pick waits for the next game.
+                        LastInjected = key;
+                        Log("game already running - keeping the current overlay, {0} applies next game", skin);
+                        continue;
+                    }
                     long pid = StartInjector(ov);
                     if (pid > 0) {
                         LastInjected = key;
@@ -700,6 +715,22 @@ static class Injector
 
     // ---- injection ----------------------------------------------------------
 
+    // True while runoverlay reports a live game. Killing that process (which is what
+    // starting another overlay does) removes the CreateFile hook from the running
+    // game, so a pick made after the loading screen has no skin at all.
+    static bool _gameLive;
+
+    // The last skin the player picked in the carousel for this champion; the client
+    // keeps reporting "base skin" afterwards, so this must outrank the library scan.
+    static int _userChamp;
+    static int _userSkin;
+
+    static void NoteGameState(string line)
+    {
+        if (line.IndexOf("Found League", StringComparison.Ordinal) >= 0) _gameLive = true;
+        else if (line.IndexOf("Exit in process", StringComparison.Ordinal) >= 0) _gameLive = false;
+    }
+
     static void KillStrays()
     {
         foreach (var p in Process.GetProcessesByName("mod-tools")) {
@@ -726,7 +757,11 @@ static class Injector
         psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
         var p = new Process();
         p.StartInfo = psi;
-        p.OutputDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) Log("mt| " + e.Data); };
+        p.OutputDataReceived += delegate (object s, DataReceivedEventArgs e) {
+            if (e.Data == null) return;
+            Log("mt| " + e.Data);
+            NoteGameState(e.Data);
+        };
         p.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) Log("mt! " + e.Data); };
         p.Start();
         p.BeginOutputReadLine(); p.BeginErrorReadLine();
