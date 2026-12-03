@@ -367,9 +367,22 @@ static class Injector
             // Never substitute another skin: the pick that reaches here is the one
             // Rose recorded, and swapping it for "the newest local one" is why a
             // second pick used to show the first skin.
-            string missingKey = championId + "/" + skinId;
-            if (missingKey != LastMissingSkin) {
-                LastMissingSkin = missingKey;
+            // The pick is not in Rose's library, so fall back to the newest skin Rose
+            // does have for this champion (the original Rose behaviour). The zoom is
+            // logged as a substitution, so a wrong-looking skin is never silent.
+            int fallback = NewestLocalSkin(championId);
+            if (fallback > 0 && fallback != skinId) {
+                string missingKey = championId + "/" + skinId;
+                if (missingKey != LastMissingSkin) {
+                    LastMissingSkin = missingKey;
+                    Log("skin {0} not in Rose's library - using local skin {1} for champion {2}", skinId, fallback, championId);
+                    Log("皮肤 {0} 不在 Rose 皮肤库里，改用本机已有的皮肤 {1}（英雄 {2}）", skinId, fallback, championId);
+                }
+                return BuildOverlay(championId, fallback);
+            }
+            string missingKey2 = championId + "/" + skinId;
+            if (missingKey2 != LastMissingSkin) {
+                LastMissingSkin = missingKey2;
                 Log("skin not downloaded: {0} (champion {1}) - import it in Rose first", fantome, championId);
                 Log("皮肤未下载 skin={0}（英雄 {1}），请在 Rose 里导入后再选", skinId, championId);
             }
