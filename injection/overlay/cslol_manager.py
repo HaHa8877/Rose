@@ -430,9 +430,52 @@ class CslolOverlayManager:
 
     # -- internals ------------------------------------------------------------
 
+    def _running_elevated(self) -> Optional[bool]:
+        """Ask the running injector whether its token is elevated.
+
+        A left-over unelevated instance is the classic reason a game shows the
+        default skin while every log line says "injected": runoverlay cannot
+        patch a process started by WeGame as administrator, so the hook is
+        installed into nothing.
+        """
+        exe = self.injector_path()
+        if exe is None:
+            return None
+        try:
+            out = subprocess.run(
+                [str(exe), "--elevated"],
+                capture_output=True, text=True, timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            text = (out.stdout or "").strip()
+            if "elevated=1" in text:
+                return True
+            if "elevated=0" in text:
+                return False
+        except Exception:
+            pass
+        return None
+
+    def _stop_injector(self, reason: str) -> None:
+        log.info(f"[INJECT] cslol: stopping the injector ({reason})")
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/IM", INJECTOR_EXE],
+                capture_output=True, text=True, timeout=15,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception as exc:
+            log.warning(f"[INJECT] cslol: could not stop {INJECTOR_EXE}: {exc}")
+        self._process = None
+
     def _ensure_running(self) -> bool:
         if self._is_running():
-            return True
+            elevated = self._running_elevated()
+            if elevated is False:
+                # Replace it: an unelevated injector silently patches nothing.
+                self._stop_injector("it is not elevated, so runoverlay cannot patch the game")
+            else:
+                return True
         exe = self.injector_path()
         if exe is None:
             log.error(f"[INJECT] cslol: {INJECTOR_EXE} not found next to Rose in {self.tools_dir}")

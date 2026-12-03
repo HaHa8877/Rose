@@ -744,6 +744,18 @@ static class Injector
             if (!adm) Log("WARNING: not elevated - runoverlay cannot inject into the elevated game; Rose must launch this");
         } catch (Exception ex) { Log("elevation check failed: {0}", ex.Message); }
 
+        if (args.Length > 0 && args[0] == "--elevated") {
+            bool adm = false;
+            try {
+                var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                var pr = new System.Security.Principal.WindowsPrincipal(id);
+                adm = pr.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            } catch { }
+            Console.Out.WriteLine(adm ? "elevated=1" : "elevated=0");
+            Console.Out.Flush();
+            return 0;
+        }
+
         if (args.Length > 0 && args[0] == "--probe") {
             var prof = Profile();
             // UTF-8 regardless of the console code page: the game path is Chinese on
