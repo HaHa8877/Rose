@@ -268,6 +268,22 @@ static class Injector
         th.IsBackground = true; th.Start();
     }
 
+    // Rose records the pick in pending.json (written by the client panel) while the
+    // champ-select session still reports skin id 0 -> "<champ>000", the base skin. The
+    // base skin has no fantome at all, so trusting the session alone made every Rose
+    // pick look "not downloaded". Read the pick here and let it win over a base skin.
+    static int ReadPendingSkin(int champ)
+    {
+        try {
+            if (!File.Exists(PendingPath)) return 0;
+            string json = File.ReadAllText(PendingPath, Encoding.UTF8);
+            if (IndexOfInt(json, "\"version\":") != 2) return 0;
+            if (IndexOfInt(json, "\"champ\":") != champ) return 0;
+            int s = IndexOfInt(json, "\"skin\":");
+            return s > 0 ? s : 0;
+        } catch { return 0; }
+    }
+
     static string Enqueue(int champ, int skin)
     {
         bool auto = false;
@@ -275,6 +291,18 @@ static class Injector
             var hist = ReadHistoric();
             if (!hist.TryGetValue(champ, out skin)) skin = 0;
             if (skin <= 0) { skin = NewestLocalSkin(champ); auto = true; }
+        }
+        // skin % 1000 == 0 is the base skin: champ-select reports it whenever the
+        // selection has not been forced through the LCU yet.
+        if (skin > 0 && skin % 1000 == 0) {
+            int pick = ReadPendingSkin(champ);
+            if (pick > 0 && pick % 1000 != 0) {
+                Log("push: champ={0} base skin {1} -> using Rose's pick {2}", champ, skin, pick);
+                skin = pick;
+            } else {
+                Log("push: champ={0} base skin {1} - nothing to inject", champ, skin);
+                return "base";
+            }
         }
         if (skin <= 0) return "no-skin";
         string key = champ + "/" + skin;
