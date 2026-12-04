@@ -96,3 +96,14 @@ The matrix probe exposed a real defect: an overlay cached as `nosnd` before audi
 ### Probes
 
 `tests/bugs/run-all.ps1` now runs 9 probes: `probes: 9 passed, 0 failed`.
+## Phase 12 convergence (2026-12-04)
+
+| Task | Requirement | Evidence | Result |
+| --- | --- | --- | --- |
+| T055 | SC-001 5 champions x 2 skins | `probe-sound-matrix.ps1` now runs with `TargetPairs 10` / `MinChampions 5` / `MaxAttempts 30`. Result: `verified 10 pairs`, `spread over 6 champions`, 8 pairs skipped for a missing events bank, 18 attempts, `probe: sound matrix OK`. | PASS |
+| T056 | SC-005 / SC-006 package witness | New `tests/bugs/probe-package.ps1` installs `Rose换肤版-1.5.10-setup.exe` into `%TEMP%\rose-probe-pkg`, checks the bridge plugin ships (`[RoseSkinBridge]` + `ready`), the injector answers `--probe` (7 lines, exit 0), no `.py/.cs/.pdb/test` leak, `hashes.game.txt` has exactly two links, then uninstalls: exit 0, install folder gone, `%LOCALAPPDATA%\Rose\skins` intact. 12/12 checks. | PASS |
+| T057 | FR-001 plan of record | `plan.md` step 4 and the M1 row, plus `data-model.md` E1 state machine, now name `work\mods\sndfix_<skin>\WAD\<Champion>.wad.client`; no `sndfix.wad.client` mention remains in the design docs. | PASS |
+
+### Probes
+
+`tests/bugs/run-all.ps1` now runs 10 probes: `probes: 10 passed, 0 failed`.

@@ -13,7 +13,8 @@ $probes = @(
     'probe-sound-matrix.ps1',
     'probe-layouts.ps1',
     'probe-inject-timing.ps1',
-    'probe-failure-logs.ps1'
+    'probe-failure-logs.ps1',
+    'probe-package.ps1'
 )
 $pass = 0; $fail = 0
 foreach ($p in $probes) {

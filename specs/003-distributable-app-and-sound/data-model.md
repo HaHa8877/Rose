@@ -14,7 +14,7 @@
 | `audioSrcPath` | string? | 游戏 wad 内真实相对路径（`skins/skinNN/...` 或 `skins/base/...`） |
 | `audioBytes` | long | > 0，否则 `audioSource = none` 并跳过 |
 
-状态机：`planning → resolving(audio) → packing(sndfix.wad.client) → cached(.json) → applied`；任一阶段失败 → `skipped(reason)`，不阻断皮肤注入。
+状态机：`planning → resolving(audio) → packing(work\mods\sndfix_<skin>\WAD\<Champion>.wad.client) → cached(.json) → applied`；任一阶段失败 → `skipped(reason)`，不阻断皮肤注入。
 
 ## E2 `SndfixCacheEntry`（落盘）
 

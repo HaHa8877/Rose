@@ -54,7 +54,7 @@ data/characters/akali/skins/skin0.bin
 1. 解 mod wad，收集所有 `*_sfx_events.bnk` 的**真实相对路径** → 得到 events 目录集合（如 `.../skins/base/`）。
 2. 对每个 events 目录，目标音频路径 = 同目录下 `<champion>_base_sfx_audio.bnk`（因为 events 包已把"该皮肤的音效事件"重定向到 base 槽）。
 3. 音频来源优先级：游戏 wad 内 `skins/skinNN/<champ>_skinNN_sfx_audio.bnk`（NN = skinId % 1000，两位/三位补零，实测存在 `mode_jade_akali_skin301_...` 这类前缀变体，用后缀匹配）→ 否则 `skins/base/<champ>_base_sfx_audio.bnk`。
-4. 用 `wad-make` 打出 `sndfix.wad.client`，条目路径 = 步骤 2 的目标路径。
+4. 用 `wad-make` 把 stage 打成一个**以英雄 wad 命名的** wad（`<Champion>.wad.client`），放进独立 mod 目录 `work\mods\sndfix_<skin>\WAD\`：cslol 只合并「文件名等于游戏已有 wad」的 wad，名字对不上会报 `Failed to find base wad for: <名字>`；条目路径 = 步骤 2 的目标路径。
 
 ### D2 解包缓存保留相对路径（FR-003）
 
@@ -96,7 +96,7 @@ specs/003-distributable-app-and-sound/{spec,plan,research,data-model,quickstart,
 
 | 里程碑 | 内容 | 验收 |
 |---|---|---|
-| M1 | D1+D2：路径真实化、音效落位正确 | `--test 84106` 的 `sndfix.wad.client` 条目路径与 mod events 目录一致；对局有声 |
+| M1 | D1+D2：路径真实化、音效落位正确 | `--test 84106` 的 `work\mods\sndfix_<skin>\WAD\<Champion>.wad.client` 内条目路径与 mod events 目录一致；对局有声 |
 | M2 | D3：音效缓存 | 二次注入日志无 `extracting`，≤1 s |
 | M3 | D5+D4：日志收敛、安装自检 | 三布局 `--probe` 退码 0；干净环境装完即用 |
 | M4 | 探针与回归 | `run-all.ps1` 全绿；重打 Rose 与 setup.exe |

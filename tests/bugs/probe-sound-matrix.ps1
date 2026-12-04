@@ -1,14 +1,14 @@
 <#
-003 T042: the sound fix has to hold for a spread of champions, not the two pairs the
+003 T042/T055: the sound fix has to hold for the spread SC-001 promises - 5 champions x
 earlier probe pinned down. Some fantomes ship no audio events bank at all - the game then
 keeps its own audio, so those pairs are skipped instead of failed (the injector says
 "soundfix skipped: no events bank"). For every pair that does produce a sound mod, the
 packed wad must contain a bank of exactly the size the champion index reported.
 #>
 param(
-    [int]$TargetPairs = 4,
-    [int]$MinChampions = 2,
-    [int]$MaxAttempts = 14,
+    [int]$TargetPairs = 10,
+    [int]$MinChampions = 5,
+    [int]$MaxAttempts = 30,
     [string]$OutDir = (Join-Path $PSScriptRoot 'out')
 )
 
