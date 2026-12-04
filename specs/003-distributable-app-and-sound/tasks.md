@@ -114,7 +114,7 @@ description: "Task list for 003-distributable-app-and-sound"
 - [X] T037 重编注入器（`csc` → `%TEMP%\RoseCslol.exe`）并部署到 `D:\cslol\Rose\_internal\rose-cslol\RoseCslol.exe`；部署前 `Stop-Process RoseCslol,mod-tools,runoverlay`
 - [X] T038 PyInstaller 重打包 Rose（`venv312` + `Rose.spec`）→ `robocopy dist\Rose D:\cslol\Rose /E /XF RoseCslol.exe` → 启动验证日志无 Traceback
 - [X] T039 `build-inno.ps1 -Version 1.5.10` 重出安装包，记录字节数并与 T027 输出比对
-- [ ] T040 提交推送（`git -c http.proxy=http://127.0.0.1:30000 push`，token remote 用完恢复）并更新 release `v1.5.10-cslol` 资产（`curl.exe` 直连 `uploads.github.com`，HEAD 校验 200）
+- [X] T040 提交推送（`git -c http.proxy=http://127.0.0.1:30000 push`，token remote 用完恢复）并更新 release `v1.5.10-cslol` 资产（`curl.exe` 直连 `uploads.github.com`，HEAD 校验 200）
 
 ---
 
@@ -138,3 +138,8 @@ description: "Task list for 003-distributable-app-and-sound"
 - [X] T044 Add `tests/bugs/probe-inject-timing.ps1`: push the same (champ, skin) twice against a warm cache and assert the second `injected champ=... in N ms` line is <= 1000 ms — in `tests/bugs/` per SC-003 (partial)
 - [X] T045 Rewrite the sound steps of `specs/003-distributable-app-and-sound/quickstart.md` to the shipped layout (`work\mods\sndfix_<skin>\WAD\<Champion>.wad.client`, `--mods:rose_<skin>/sndfix_<skin>` with a slash separator) and replace the `soundfix: borrowing base audio` expectation — per T035 / FR-001 (partial)
 - [X] T046 Reuse one `work\modscan` directory keyed by `<skin>` instead of accumulating `work\modscan_<skin>` per skin, and clean any stale ones on start — in `cslol-bridge/injector/RoseCslolInjector.cs` per plan cache-granularity decision (unrequested)
+## Phase 9: Convergence
+
+- [X] T047 Make the installer's `--probe` step non-fatal: add `ignoreerrors` to the `[Run]` entry that calls `RoseCslol.exe --probe` (or run it from `[Code]` and only log the seven paths), because on a machine where League is not installed yet the probe exits 3 and Inno reports the whole install as failed — in `cslol-bridge/setup/rose-inno.iss` per FR-010 / FR-011 (contradicts)
+- [X] T048 Bound the injector's caches: prune `work\mods\rose_*`/`sndfix_*`/`namemod_*`, `work\sndfix-cache\<champ>`, `work\game\<champ>` and `overlay-cache\<champ>` entries that no `historic.json` / `pending.json` pick references (keep the active pick plus the newest N), and log the bytes freed — in `cslol-bridge/injector/RoseCslolInjector.cs` per FR-004 / plan cache-granularity decision (partial)
+- [X] T049 Collapse multi-line failure reporting into one actionable line per branch: `mkoverlay` currently logs both `mkoverlay exit=N` and `mkoverlay failed (...)`, and the `ApplySoundFix` catch can add a second line after a specific `soundfix failed:` notice — in `cslol-bridge/injector/RoseCslolInjector.cs` per FR-012 (partial)

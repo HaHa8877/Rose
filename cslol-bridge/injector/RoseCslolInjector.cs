@@ -591,8 +591,8 @@ static class Injector
             int rc = RunTool(ModTools, string.Format(
                 "mkoverlay mods \"{0}\" --game:\"{1}\" --mods:{2} --noTFT --ignoreConflict",
                 outDir, game, nameMod), Work, 180);
-            Log("loading name: mkoverlay exit={0}", rc);
             if (rc != 0) Log("loading name: mkoverlay failed (exit={0}) for mod {1}: the skin still applies, only the name is missing", rc, nameMod);
+            else Log("loading name: mkoverlay exit=0");
             string src = Path.Combine(outDir, "DATA", "FINAL", "Localized");
             if (!Directory.Exists(src)) { Log("loading name: no localized wad produced"); return false; }
             string dst = Path.Combine(baseDir, "DATA", "FINAL", "Localized");
@@ -671,11 +671,9 @@ static class Injector
                 int rc = RunTool(ModTools, string.Format(
                     "mkoverlay mods \"{0}\" --game:\"{1}\" --mods:{2} --noTFT --ignoreConflict",
                     cached, game, modList), Work, 300);
-                Log("mkoverlay exit={0}", rc);
-                if (!Directory.Exists(Path.Combine(cached, "DATA", "FINAL", "Champions"))) {
+                if (rc != 0 || !Directory.Exists(Path.Combine(cached, "DATA", "FINAL", "Champions"))) {
                     Log("mkoverlay failed (exit={0}) for mods {1}: the mt! lines above name the tool error; it needs mods {2} and game {3}",
                         rc, modList, Work, game);
-                    Log("overlay not produced");
                     return null;
                 }
                 File.WriteAllText(marker, Directory.Exists(SoundModDir(skinId)) ? "snd" : "nosnd");
@@ -974,7 +972,7 @@ static class Injector
             if (File.Exists(tmpWad)) File.Delete(tmpWad);
             int mk = RunTool(WadMake, "\"" + stage + "\" \"" + tmpWad + "\"", stage);
             if (mk != 0) {
-                LogSoundOnce(skinId, "soundfix failed: wad-make exited {0} while packing {1}: check that wad-make.exe is present and the stage folder is readable", mk, Path.GetFileName(tmpWad));
+                LogSoundFailureOnce(skinId, "soundfix failed: wad-make exited {0} while packing {1}: check that wad-make.exe is present and the stage folder is readable", mk, Path.GetFileName(tmpWad));
                 return;
             }
             WriteSoundMod(champ, skinId, tmpWad);
@@ -997,7 +995,7 @@ static class Injector
                 LogSoundOnce(skinId, "soundfix: skin {0} ships no audio, borrowing the base bank ({1})", num, Path.GetFileName(sourceRel));
             else
                 LogSoundOnce(skinId, "soundfix: using {0} at {1}", Path.GetFileName(sourceRel), plan.TargetRelPaths[0]);
-        } catch (Exception ex) { Log("soundfix failed: {0}", ex.Message); }
+        } catch (Exception ex) { LogSoundFailureOnce(skinId, "soundfix failed: {0}", ex.Message); }
     }
 
     // Audio is merged by a separate mod that can arrive after the first build, so a
@@ -1032,15 +1030,128 @@ static class Injector
 
     // A pick is pushed repeatedly while the client polls; one sound line per skin is
     // enough to answer "what did it do" without flooding the log.
-    static readonly HashSet<int> _loggedSound = new HashSet<int>();
+    // Keyed by skin: a success line must never swallow the line that explains a failure.
+    static readonly HashSet<string> _loggedSound = new HashSet<string>();
     static void LogSoundOnce(int skinId, string fmt, params object[] args)
     {
+        LogSoundOnce("s" + skinId, fmt, args);
+    }
+    
+    static void LogSoundFailureOnce(int skinId, string fmt, params object[] args)
+    {
+        LogSoundOnce("f" + skinId, fmt, args);
+    }
+    
+    static void LogSoundOnce(string key, string fmt, params object[] args)
+    {
         lock (_loggedSound) {
-            if (!_loggedSound.Add(skinId)) return;
+            if (!_loggedSound.Add(key)) return;
         }
         Log(fmt, args);
     }
 
+    static int PendingSkinAny()
+    {
+        try {
+            if (!File.Exists(PendingPath)) return 0;
+            string json = File.ReadAllText(PendingPath, Encoding.UTF8);
+            if (IndexOfInt(json, "\"version\":") != 2) return 0;
+            int s = IndexOfInt(json, "\"skin\":");
+            return s > 0 ? s : 0;
+        } catch { return 0; }
+    }
+
+    // One overlay is up to 200 MB and a champion bank cache is the same order, so an
+    // unbounded cache fills the disk over a season. Keep what the current picks need plus
+    // the newest few per champion, drop the rest, and say how much came back.
+    static long DirSize(string dir)
+    {
+        long total = 0;
+        try {
+            foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) {
+                try { total += new FileInfo(f).Length; } catch { }
+            }
+        } catch { }
+        return total;
+    }
+
+    static void DropDir(ref long freed, ref int count, string dir)
+    {
+        try {
+            freed += DirSize(dir);
+            Directory.Delete(dir, true);
+            count++;
+        } catch (Exception ex) { Log("cache prune: could not delete {0} ({1})", dir, ex.Message); }
+    }
+
+    static void PruneCaches()
+    {
+        long freed = 0;
+        int count = 0;
+        var keepSkins = new HashSet<int>();
+        try {
+            foreach (KeyValuePair<int, int> kv in ReadHistoric()) {
+                if (kv.Value > 0) keepSkins.Add(kv.Value);
+            }
+        } catch { }
+        int pending = PendingSkinAny();
+        if (pending > 0) keepSkins.Add(pending);
+        var keepChamps = new HashSet<int>();
+        foreach (int s in keepSkins) keepChamps.Add(s / 1000);
+
+        // overlay-cache/<champ>/<skin>[-name-<sig>]
+        try {
+            foreach (string champDir in Directory.GetDirectories(OverlayCache)) {
+                int champ;
+                if (!int.TryParse(Path.GetFileName(champDir), out champ)) continue;
+                int keep = keepChamps.Contains(champ) ? 5 : 3;
+                var dirs = Directory.GetDirectories(champDir);
+                Array.Sort(dirs, delegate (string a, string b) {
+                    return Directory.GetLastWriteTimeUtc(b).CompareTo(Directory.GetLastWriteTimeUtc(a));
+                });
+                for (int i = keep; i < dirs.Length; i++) DropDir(ref freed, ref count, dirs[i]);
+            }
+        } catch (Exception ex) { Log("cache prune: overlay-cache scan failed ({0})", ex.Message); }
+
+        // work/mods/{rose,sndfix,namemod}_<skin>
+        try {
+            string mods = Path.Combine(Work, "mods");
+            if (Directory.Exists(mods)) {
+                var dirs = Directory.GetDirectories(mods);
+                Array.Sort(dirs, delegate (string a, string b) {
+                    return Directory.GetLastWriteTimeUtc(b).CompareTo(Directory.GetLastWriteTimeUtc(a));
+                });
+                int kept = 0;
+                foreach (string d in dirs) {
+                    string name = Path.GetFileName(d);
+                    int us = name.LastIndexOf('_');
+                    int skin = 0;
+                    bool known = us > 0 && int.TryParse(name.Substring(us + 1), out skin) && skin > 0;
+                    if (known && keepSkins.Contains(skin)) continue;
+                    if (kept++ < 6) continue;
+                    DropDir(ref freed, ref count, d);
+                }
+            }
+        } catch (Exception ex) { Log("cache prune: mods scan failed ({0})", ex.Message); }
+
+        // work/game/<champ> and work/sndfix-cache/<champ>
+        string[] roots = new string[] { Path.Combine(Work, "game"), Path.Combine(Work, "sndfix-cache") };
+        foreach (string root in roots) {
+            try {
+                if (!Directory.Exists(root)) continue;
+                foreach (string champDir in Directory.GetDirectories(root)) {
+                    int champ;
+                    if (!int.TryParse(Path.GetFileName(champDir), out champ)) continue;
+                    if (keepChamps.Contains(champ)) continue;
+                    if (Directory.GetLastWriteTimeUtc(champDir) > DateTime.UtcNow.AddDays(-2)) continue;
+                    DropDir(ref freed, ref count, champDir);
+                }
+            } catch (Exception ex) { Log("cache prune: {0} scan failed ({1})", root, ex.Message); }
+        }
+
+        if (count > 0) Log("cache prune: freed {0:N0} MB in {1} folders", freed / (1024 * 1024), count);
+        else Log("cache prune: nothing to free");
+    }
     sealed class SoundBankPlan
     {
         public string Champion { get; set; }
@@ -1247,6 +1358,13 @@ static class Injector
             return 0;
         }
 
+        if (args.Length > 0 && args[0] == "--prune") {
+            Directory.CreateDirectory(Work);
+            Directory.CreateDirectory(OverlayCache);
+            PruneCaches();
+            return 0;
+        }
+        
         if (args.Length > 0 && args[0] == "--probe") {
             var prof = Profile();
             // UTF-8 regardless of the console code page: the game path is Chinese on
@@ -1319,6 +1437,7 @@ static class Injector
         try {
             foreach (string legacy in Directory.GetDirectories(Work, "modscan_*")) Directory.Delete(legacy, true);
         } catch { }
+            try { PruneCaches(); } catch (Exception ex) { Log("cache prune failed: {0}", ex.Message); }
         StartPushServer();
         StartWorker();
 

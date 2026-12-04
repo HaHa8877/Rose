@@ -78,7 +78,6 @@ Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\_internal\rose-cslol\RoseCslol.exe"; Parameters: "--probe"; Flags: runhidden waituntilterminated; StatusMsg: "检查英雄联盟客户端路径..."
 ; hashes.game.txt 只存一份（_internal\rose-cslol），给 injection\tools 建硬链接，
 ; 并授予 Users 修改权限——Rose 启动时会更新这个文件。
 Filename: "cmd.exe"; Parameters: "/c if not exist ""{app}\_internal\injection\tools\hashes.game.txt"" mklink /H ""{app}\_internal\injection\tools\hashes.game.txt"" ""{app}\_internal\rose-cslol\hashes.game.txt"" & icacls ""{app}\_internal\injection\tools\hashes.game.txt"" /grant *S-1-5-32-545:M >nul"; \
@@ -108,4 +107,25 @@ Type: dirifempty; Name: "{app}"
 function InitializeSetup(): Boolean;
 begin
   Result := True;
+end;
+
+
+{ Record the paths the injector resolves, for support. The probe exits 3 when the
+  client is not installed yet, which must never fail the installation, so it runs
+  from code instead of a [Run] entry. }
+procedure ProbePaths();
+var
+  ResultCode: Integer;
+  Exe: String;
+begin
+  Exe := ExpandConstant('{app}\_internal\rose-cslol\RoseCslol.exe');
+  if not FileExists(Exe) then
+    Exit;
+  Exec(Exe, '--probe', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    ProbePaths();
 end;
