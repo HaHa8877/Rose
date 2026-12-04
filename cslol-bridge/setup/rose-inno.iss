@@ -112,16 +112,24 @@ end;
 
 { Record the paths the injector resolves, for support. The probe exits 3 when the
   client is not installed yet, which must never fail the installation, so it runs
-  from code instead of a [Run] entry. }
+  from code instead of a [Run] entry. Its output goes to
+  %LOCALAPPDATA%\Rose\logs\install-probe.txt, because SW_HIDE throws stdout away. }
 procedure ProbePaths();
 var
   ResultCode: Integer;
-  Exe: String;
+  Exe, LogDir, LogFile, Cmd: String;
 begin
   Exe := ExpandConstant('{app}\_internal\rose-cslol\RoseCslol.exe');
   if not FileExists(Exe) then
     Exit;
-  Exec(Exe, '--probe', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+  LogDir := ExpandConstant('{localappdata}\Rose\logs');
+  ForceDirectories(LogDir);
+  LogFile := LogDir + '\install-probe.txt';
+
+  Cmd := ExpandConstant('{cmd}');
+  Exec(Cmd, '/c ""' + Exe + '" --probe > "' + LogFile + '" 2>&1"',
+       ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

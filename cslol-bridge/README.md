@@ -19,10 +19,10 @@ ltk_patcher_dll::entry: failed to install integrity hook
 
 不改游戏代码、不写游戏内存、不碰 `.rdata`：
 
-1. 把 `injection/tools/ltk_launcher.exe` 换成一个 C# shim（约 5.5 KB），Rose 一只调用它就静默拉起注入器；
-2. 注入器读 Rose 的皮肤库（`%LOCALAPPDATA%\Rose\skins\<英雄>\<皮肤>\<皮肤>.fantome`）和 Rose 自己写的选择（`historic.json`）；
+1. Rose 的 `CslolOverlayManager`（`injection/overlay/cslol_manager.py`）直接拉起 `_internal\rose-cslol\RoseCslol.exe`（`ShellExecuteW runas` 自提权，拒绝就退回普通进程）；`injection/tools/ltk_launcher.exe` 只留作兼容壳，本版不再经过它；
+2. 注入器读 Rose 的皮肤库（`%LOCALAPPDATA%\Rose\skins\<英雄>\<皮肤>\<皮肤>.fantome`，兼容 `skins\<英雄>\<合集>\<皮肤>\<皮肤>.fantome` 的合集布局）和 Rose 自己写的选择（`historic.json` / `pending.json`）；
 3. 用 cslol 的 `mod-tools mkoverlay` 生成 overlay，再 `runoverlay` 注入 —— `cslol-dll.dll` 只是 hook `CreateFileA` 把 wad 读取重定向到 overlay，**不修改任何代码段**；
-4. 顺手补一层音效修复：皮肤包通常只带 events bank，audio bank 仍是 base 的，会导致"有模型没声音"；注入器从游戏原包取该皮肤的 audio bank，改名成 base 名一起打进 overlay。
+4. 顺手补一层音效修复：皮肤包通常只带 events bank，audio bank 仍是 base 的，会导致"有模型没声音"；注入器按 mod 内 events 包的真实目录，从游戏原包取该皮肤的 audio bank 放进独立 mod（`work\mods\sndfix_<皮肤>\WAD\<英雄>.wad.client`，cslol 只接受与游戏已有 wad 同名的 wad）。
 
 和 Aatrox 那类换肤器是同一套思路，区别是皮肤库、皮肤选择、UI 全部沿用 Rose 自己的。
 
@@ -30,9 +30,11 @@ ltk_patcher_dll::entry: failed to install integrity hook
 
 | 文件 | 说明 |
 |---|---|
-| `injector/RoseCslolInjector.cs` | 注入器源码：overlay 构建、runoverlay、音效修复、`http://127.0.0.1:47312` 推送服务 |
-| `injector/rose_shim.cs` | 替换 `ltk_launcher.exe` 的 shim：静默拉起注入器后立刻返回 |
-| `tools/build-injector.ps1` | 编译 shim + 注入器 |
+| `injector/RoseCslolInjector.cs` | 注入器源码：overlay 构建、runoverlay、音效修复、`http://127.0.0.1:47312` 推送服务、`--probe/--prune/--test/--test-sound/--warm` |
+| `injector/RoseCslolPaths.cs` | 路径探测：`config.ini` → `leaguepath`/`clientpath`/`lockfile`，全仓零硬编码 |
+| `injector/RoseCslolBanks.cs` | 游戏 wad 解包后的音效索引（保留真实相对路径） |
+| `injector/rose_shim.cs` | 历史遗留：替换 `ltk_launcher.exe` 的 shim（本版由 `cslol_manager` 直接起注入器，不再经过它） |
+| `tools/build-injector.ps1` | 编译注入器（先编到 `%TEMP%` 再覆盖，绕开 exe 占用） |
 | `tools/build-msi.ps1` | 用 WiX 打 MSI 安装包（微软 Windows Installer） |
 | `setup/build-inno.ps1` + `setup/rose-inno.iss` | **推荐**：用 Inno Setup 7 打单文件 setup.exe（53 MB，安装/卸载最快） |
 | `setup/build-setup.ps1` | 备选：用 WiX Burn 打单文件 setup.exe（内嵌 MSI，66 MB） |
@@ -84,13 +86,13 @@ Rose 原本的注入腿（`ltk_launcher.exe → LTK Manager → ltk_patcher_dll`
 ## 运行链路
 
 ```
-Rose UI 选皮肤 → historic.json
+Rose UI 选皮肤 → historic.json / pending.json
         ↓
-Rose 调用 ltk_launcher.exe（= shim）
+CslolOverlayManager（injection/overlay/cslol_manager.py）
         ↓
-shim 分离启动 rose-cslol\RoseCslol.exe（单实例）
+分离启动 rose-cslol\RoseCslol.exe（单实例，必要时 runas 提权）
         ↓
-读 historic.json → 解 fantome → mkoverlay → runoverlay
+读 historic/pending → 解 fantome → mkoverlay → runoverlay
         ↓
 cslol-dll hook CreateFileA → 游戏读 overlay 的 wad → 换肤生效
 ```
