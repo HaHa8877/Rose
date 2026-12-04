@@ -1,0 +1,6 @@
+﻿probe=02-loading-name
+PASS injector found D:\cslol\Rose\_internal\rose-cslol\RoseCslol.exe
+PASS stale pending reported expect "pending.json ignored (stale: ...)"
+PASS version 1 pending reported stale expect "stale: version=..."
+PASS extras signature reach the cache key expect sig=XXXXXXXX or a -name-XXXXXXXX cache dir
+summary: 4 checks, 0 failed

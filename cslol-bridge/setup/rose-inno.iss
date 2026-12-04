@@ -1,4 +1,4 @@
-;  Rose 换肤版 1.5.10 —— Inno Setup 脚本（单文件 setup.exe）
+﻿;  Rose 换肤版 1.5.10 —— Inno Setup 脚本（单文件 setup.exe）
 ;  由 build-inno.ps1 调用，可用 -SRC / -OUT / -VER 覆盖默认值。
 ;  生产/测试分离：test/tests/__pycache__/.git/config/datastore/logs/overlay
 ;  以及 *.py *.cs *.log *test* *.bak* selftest.ps1 等开发文件一律不进包。
@@ -78,6 +78,7 @@ Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\_internal\rose-cslol\RoseCslol.exe"; Parameters: "--probe"; Flags: runhidden waituntilterminated; StatusMsg: "检查英雄联盟客户端路径..."
 ; hashes.game.txt 只存一份（_internal\rose-cslol），给 injection\tools 建硬链接，
 ; 并授予 Users 修改权限——Rose 启动时会更新这个文件。
 Filename: "cmd.exe"; Parameters: "/c if not exist ""{app}\_internal\injection\tools\hashes.game.txt"" mklink /H ""{app}\_internal\injection\tools\hashes.game.txt"" ""{app}\_internal\rose-cslol\hashes.game.txt"" & icacls ""{app}\_internal\injection\tools\hashes.game.txt"" /grant *S-1-5-32-545:M >nul"; \

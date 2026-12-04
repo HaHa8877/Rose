@@ -563,6 +563,8 @@ static class Injector
         if (!File.Exists(nameMarker)) {
             if (MergeLoadingName(championId, skinId, extras, sig, baseDir))
                 File.WriteAllText(nameMarker, sig);
+        } else {
+            Log("loading name: already merged sig={0}", sig);
         }
         return baseDir;
     }

@@ -1,7 +1,7 @@
 ﻿<#
 US1 probe: no machine-specific path, --probe contract, checker red/green.
 #>
-param([string]$Root, [string]$OutDir = (Join-Path $PSScriptRoot 'out'))
+param([string]$Root, [string]$RedRef = '504c639', [string]$OutDir = (Join-Path $PSScriptRoot 'out'))
 . (Join-Path $PSScriptRoot '_common.ps1')
 Write-Host 'probe 01: paths'
 
@@ -21,6 +21,6 @@ Check 'config exists' (Test-Path $p.Map['config']) "$($p.Map['config'])"
 $checker = Join-Path $Root 'tools\check-hardcoded-paths.ps1'
 $now = & powershell -NoProfile -ExecutionPolicy Bypass -File $checker 2>&1
 Check 'checker green on workspace' ($LASTEXITCODE -eq 0) ($now | Select-Object -Last 1)
-$old = & powershell -NoProfile -ExecutionPolicy Bypass -File $checker -Ref HEAD 2>&1
-Check 'checker red on HEAD (>=5)' ($LASTEXITCODE -eq 1 -and ($old | Select-Object -Last 1) -match '^(\d+) hits' -and [int]$matches[1] -ge 5) ($old | Select-Object -Last 1)
+$old = & powershell -NoProfile -ExecutionPolicy Bypass -File $checker -Ref $RedRef 2>&1
+Check 'checker red on the pre-002 commit (>=5)' ($LASTEXITCODE -eq 1 -and ($old | Select-Object -Last 1) -match '^(\d+) hits' -and [int]$matches[1] -ge 5) ($old | Select-Object -Last 1)
 Finish '01-paths' $OutDir
