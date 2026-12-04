@@ -46,6 +46,12 @@ static class Injector
     // The pick the player wants right now; a build that finishes after a newer pick
     // arrived is stale and must not reach the game (that used to flash the old skin).
     static string WantedKey = null;
+    static DateTime WantedAt = DateTime.UtcNow;
+    // League's skin carousel is a pager: clicking the far edge both picks a skin and
+    // scrolls to the next page, so browsing produces a burst of picks about a second
+    // apart. Paying for an overlay build on each of them is what made a match start
+    // with the skin from two pages ago, so a pick has to stand still first.
+    const int SettleMs = 1200;
     static string LastPushed = null;
     // The client re-pushes the same pick every couple of seconds while the player is in
     // champ select, so a repeated complaint is collapsed to one line per revision.
@@ -404,6 +410,7 @@ static class Injector
             LastPushed = key;
         }
         WantedKey = key;
+        WantedAt = DateTime.UtcNow;
         if (key == LastInjected) return "already";
         lock (QueueLock) {
             Queue.Add(new KeyValuePair<string, int[]>(key, new[] { champ, skin }));
@@ -454,6 +461,30 @@ static class Injector
                 if (!have) { Thread.Sleep(120); continue; }
                 string key = job.Key;
                 int champ = job.Value[0], skin = job.Value[1];
+
+                // Hold the build until the carousel stops moving. Each new pick restarts the
+                // clock, so paging through skins costs nothing but a cheap HTTP reply.
+                int settled = 0;
+                while (!_stop) {
+                    string latest = WantedKey;
+                    if (latest == null) break;
+                    if (latest != key) { key = latest; settled++; }
+                    int waited = (int)(DateTime.UtcNow - WantedAt).TotalMilliseconds;
+                    if (waited >= SettleMs) break;
+                    int rest = SettleMs - waited;
+                    Thread.Sleep(rest > 150 ? 150 : (rest > 10 ? rest : 10));
+                }
+                if (_stop) break;
+                {
+                    int slash = key.IndexOf('/');
+                    if (slash > 0) {
+                        int c2, s2;
+                        if (int.TryParse(key.Substring(0, slash), out c2) && int.TryParse(key.Substring(slash + 1), out s2)) {
+                            champ = c2; skin = s2;
+                        }
+                    }
+                }
+                if (settled > 0) Log("pick settled: {0} (carousel moved {1} time(s) first)", key, settled);
                 try {
                     var sw = Stopwatch.StartNew();
                     string ov = BuildOverlay(champ, skin);

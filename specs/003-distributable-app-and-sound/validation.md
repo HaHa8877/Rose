@@ -123,3 +123,14 @@ another 31 s for the correct one.
 - `--test-sound` now reports `audioSource: "none"` for a skin whose overlay marker says
   `noevents`, so the matrix probe no longer reads a cache hit as a silent skin.
 - `tests/bugs/run-all.ps1` → `probes: 10 passed, 0 failed`.
+## Carousel settle (2026-12-05, corrected diagnosis)
+
+The League skin carousel is a pager: clicking its far edge both selects that skin and
+scrolls to the next page, so browsing for a skin emits a burst of picks about a second
+apart. The injector used to start a 30 s overlay build for the first of them.
+
+- `WantedAt` + `SettleMs = 1200` in `RoseCslolInjector.cs`: the worker holds the build
+  until the pick has stood still for 1.2 s, restarting the clock on every new pick.
+- Witness: four picks 900 ms apart on champion 103 → `pick settled: 103/103012 (carousel moved 3 time(s) first)`
+  → a single `injected champ=103 skin=103012 in 4292 ms`; no intermediate build.
+- `tests/bugs/run-all.ps1` → `probes: 10 passed, 0 failed`.
