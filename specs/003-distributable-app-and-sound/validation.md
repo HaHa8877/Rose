@@ -152,3 +152,15 @@ Measured on Yone 777065: the mod carried a 14,009 B events bank that replaced th
 - Verified: `overlay-cache\777\777065\...\Yone.wad.client` now carries the game's
   13,992 B events bank (sha256 85862CB6…) plus both audio banks untouched.
 - `tests/bugs/run-all.ps1` → `probes: 10 passed, 0 failed`.
+## Cache growth (2026-12-05)
+
+`work\game\<champion>` keeps the unpacked champion wad (400-650 MB each) so the audio fix
+never unpacks a 600 MB file twice; `overlay-cache` keeps up to five overlays for champions
+whose skins Rose remembers. Together they reached 12 GB after a few evenings.
+
+- `PruneCaches()` also sweeps interrupted-build folders (`stage_*`, `sndstage_*`,
+  `sndbuild_*`, `strip_*`) older than six hours; nothing else used to delete them.
+- Unreferenced champion wads still age out after two days (`--prune` logs
+  `cache prune: freed N MB in M folders`).
+- T075 note: `probe-inject-timing.ps1` can leave `RoseCslol.exe` behind when Rose is running
+  as another user; kill it before the failure-log probe, which swaps `mod-tools.exe`.

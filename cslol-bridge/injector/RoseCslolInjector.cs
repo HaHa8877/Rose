@@ -1290,11 +1290,31 @@ static class Injector
                     int champ;
                     if (!int.TryParse(Path.GetFileName(champDir), out champ)) continue;
                     if (keepChamps.Contains(champ)) continue;
+                    // A champion's unpacked wad is 400-650 MB and only useful while that
+                    // champion is being played, so it ages out after a couple of days
+                    // instead of piling up until the disk complains.
                     if (Directory.GetLastWriteTimeUtc(champDir) > DateTime.UtcNow.AddDays(-2)) continue;
                     DropDir(ref freed, ref count, champDir);
                 }
             } catch (Exception ex) { Log("cache prune: {0} scan failed ({1})", root, ex.Message); }
         }
+
+        // Temporary folders left by an interrupted build (a crash mid-extract) never get
+        // cleaned by their own path, so they are swept here once they are clearly stale.
+        try {
+            if (Directory.Exists(Work)) {
+                foreach (string d in Directory.GetDirectories(Work)) {
+                    string name = Path.GetFileName(d);
+                    bool temp = name.StartsWith("stage_", StringComparison.OrdinalIgnoreCase)
+                             || name.StartsWith("sndstage_", StringComparison.OrdinalIgnoreCase)
+                             || name.StartsWith("sndbuild_", StringComparison.OrdinalIgnoreCase)
+                             || name.StartsWith("strip_", StringComparison.OrdinalIgnoreCase);
+                    if (!temp) continue;
+                    if (Directory.GetLastWriteTimeUtc(d) > DateTime.UtcNow.AddHours(-6)) continue;
+                    DropDir(ref freed, ref count, d);
+                }
+            }
+        } catch (Exception ex) { Log("cache prune: temp scan failed ({0})", ex.Message); }
 
         if (count > 0) Log("cache prune: freed {0:N0} MB in {1} folders", freed / (1024 * 1024), count);
         else Log("cache prune: nothing to free");
