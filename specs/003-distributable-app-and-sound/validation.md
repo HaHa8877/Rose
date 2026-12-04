@@ -63,3 +63,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\bugs\run-all.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File cslol-bridge\setup\build-inno.ps1 `
     -SrcRoot D:\cslol\Rose -OutDir D:\cslol\_pack -Version 1.5.10
 ```
+
+## Phase 9 (convergence) — verified 2026-12-04 22:14
+
+| Task | Requirement | Evidence |
+|------|-------------|----------|
+| T047 | FR-010 / FR-011 | `rose-inno.iss` 的 probe 从 `[Run]` 移到 `[Code]`（`CurStepChanged` → `ssPostInstall` → `Exec(..., SW_HIDE, ewWaitUntilTerminated, rc)`，返回值丢弃）。把 `config.ini` 的 `leaguepath` 清空后跑静默安装：`exit=0`、1,144 文件；恢复后同样 `exit=0`。 |
+| T048 | FR-004 | 新增 `PruneCaches()`（overlay-cache 每英雄保留 3/5 个、`work\mods\{rose,sndfix,namemod}_<skin>` 按当前选择 + 最新 6 个、`work\game\<champ>` 与 `work\sndfix-cache\<champ>` 按引用与 2 天龄）+ `--prune` 入口 + 启动时调用。实测 `cache prune: freed 2,478 MB in 81 folders`。 |
+| T049 | FR-012 | `mkoverlay` 成功不再打裸 `exit=` 行、失败只打一条 `mkoverlay failed (exit=…): … needs mods … and game …`；`overlay not produced` 已删；音效失败改用独立去重键 `LogSoundFailureOnce`，成功行不会吞掉失败行。`--test 266 266033` 复跑：仅一条 `loading name: mkoverlay failed (exit=1) …` + `overlay ok`。 |
+
+`run-all.ps1`：8 passed / 0 failed。安装包 `Rose换肤版-1.5.10-setup.exe` 55,636,690 B，装/卸回归 `left=False`、`historic.json` 保留；release 资产替换为 id `832465333`（HEAD 200，`Content-Length: 55636690`）。
