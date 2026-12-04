@@ -4,76 +4,80 @@ description: "Task list for 003-distributable-app-and-sound"
 
 # Tasks: 可分发换肤应用 + 声音加载修复
 
-**Input**: `specs/003-distributable-app-and-sound/`（spec.md / plan.md / research.md / data-model.md / quickstart.md）
+**Input**: `/specs/003-distributable-app-and-sound/`（spec.md · plan.md · research.md · data-model.md · quickstart.md）
 
-**Tests**: 本特性要求测试先行（spec 的 G5），用 PowerShell 探针，不引入 pytest/vstest。
+**Tests**: 本特性强制测试先行（plan 的 gate G5、spec 的 US1 验收）→ 用 PowerShell 探针，不引入 pytest/vstest。
 
-**Organization**: 按用户故事分阶段；P1 优先，US1/US2 可并行。
+**Organization**: 按用户故事分阶段。US1（声音）与 US2（路径）都是 P1，可并行；US3（分发）、US4（日志）随后。
 
 ## Format: `[ID] [P?] [Story] Description`
 
 - **[P]**: 可并行（不同文件、无依赖）
-- **[Story]**: US1 声音、US2 路径、US3 分发、US4 日志
+- **[Story]**: US1 声音 / US2 路径 / US3 分发 / US4 日志
+- 每条含精确文件路径与对应 FR/实体
 
 ---
 
 ## Phase 1: Setup (Shared Infrastructure)
 
-- [ ] T001 创建 `specs/003-distributable-app-and-sound/` 已存在的骨架确认（spec/plan/research/data-model/quickstart 齐备），无代码改动
-- [ ] T002 [P] 在 `tests/bugs/_common.ps1` 增加 `Invoke-Injector` 辅助函数（编译后可 `--probe`/`--test`/`--test-sound`，返回 stdout 与 exit code），路径 `tests\bugs\_common.ps1`
-- [ ] T003 [P] 确认 `D:\cslol\Rose\_internal\rose-cslol\{wad-extract.exe,wad-make.exe,mod-tools.exe,cslol-dll.dll}` 存在并在 `tools\build-injector.ps1` 的校验里输出尺寸
+- [ ] T001 [P] 在 `tests/bugs/_common.ps1` 增加 `Invoke-Injector -Args ...` 辅助函数（统一跑 `RoseCslol.exe` 并返回 stdout/exit code），供后续所有探针复用
+- [ ] T002 [P] 在 `tests/bugs/_common.ps1` 增加 `Get-InjectorLogTail -Lines N` 与 `Wait-LogLine -Pattern <regex>`（带超时），避免探针各自 sleep
+- [ ] T003 [P] 在 `tools/build-injector.ps1` 增加工具链校验输出：`wad-extract.exe` / `wad-make.exe` / `mod-tools.exe` / `cslol-dll.dll` 的尺寸与缺失警告（缺失即 `throw`）
+- [ ] T004 创建 `tests/bugs/out/.gitkeep` 并在 `.gitignore` 加 `tests/bugs/out/*.log`、`tests/bugs/out/*.txt`（保留目录）
 
 ---
 
 ## Phase 2: Foundational (Blocking Prerequisites)
 
-**⚠️ CRITICAL**: 以下完成前不要动音效逻辑。
+**⚠️ CRITICAL**: T005–T010 完成前不动音效逻辑（否则探针红绿无意义）。
 
-- [ ] T004 新增 `cslol-bridge/injector/RoseCslolBanks.cs`：`ChampionBankIndex` 数据结构（`assets/...` 相对路径为键、字节数为值），含 `Load(champDir)`/`Save()`/`TryGet(relPath)`
-- [ ] T005 在 `RoseCslolInjector.cs` 的 `EnsureChampionBanks()` 中**保留相对路径**：解包到 `Work\game\<champ>\` 原树，索引写 `index.json`（schema=1），完成后才写 `.done`（消除 R2/H2）
-- [ ] T006 删除 `EnsureChampionBanks()` 里的 `Path.GetFileName` 扁平化复制逻辑（同文件）
-- [ ] T007 在 `ApplySoundFix` 增加 `_loggedSound`（`HashSet<string>`，键 `champ:skin`），保证每皮肤只打一次音效日志（H3）
-- [ ] T008 新增 `static string SoundCacheDir(int champ, int skin)` 与 `SndfixCacheEntry` 读写（`Work\sndfix-cache\<champ>\<skin>.json`，schema=1，含 `modWadLength`），路径 `cslol-bridge/injector/RoseCslolInjector.cs`（H4）
+- [ ] T005 新增 `cslol-bridge/injector/RoseCslolBanks.cs`：`ChampionBankIndex`（实体 E3）——以解包真实相对路径（小写、`/`）为键、字节数为值；`Load/Save/TryGet`；`Save` 写 `schema:1` 与 `champion`
+- [ ] T006 修改 `cslol-bridge/injector/RoseCslolInjector.cs` 的 `EnsureChampionBanks()`：解包到 `Work\game\<champ>\` **保留完整相对树**，索引写 `index.json`，全部完成才写 `.done`（FR-003）
+- [ ] T007 删除 `EnsureChampionBanks()` 内的 `Path.GetFileName` 扁平化复制逻辑与随之无用的临时目录（同文件，FR-003 / 隐藏 bug H2）
+- [ ] T008 修改 `ApplySoundFix`：新增 `static readonly HashSet<string> _loggedSound`，每 `(champ,skin)` 只打一次音效日志（FR-012 / H3）
+- [ ] T009 新增 `SndfixCacheEntry` 读写（实体 E2）：`Work\sndfix-cache\<champ>\<skin>.json` + `.wad.client`，字段 `schema/champion/skin/eventsRelPath/targetRelPath/audioSource/audioBytes/modWadLength/builtAtUtc`，失效条件见 data-model（FR-004 / H4）
+- [ ] T010 重构 `BuildOverlay`/`Enqueue` 的调用顺序，保证 `WarmChampion`（英雄 wad 预取）与音效解析都不阻塞 push 响应（沿用现有 worker 线程模型，不改协议）
 
-**Checkpoint**: 银行索引与缓存结构就绪，可开始 US1。
+**Checkpoint**: 索引/缓存/日志结构就绪，US1 与 US2 可并行开工。
 
 ---
 
 ## Phase 3: User Story 1 - 换肤后声音与皮肤匹配 (Priority: P1) 🎯 MVP
 
-**Goal**: 皮肤自带音效用自己的、没有就用默认、禁止静音；路径按 mod events 目录真实推导。
+**Goal**: 自带音效用自带的、没有就借默认、禁止静音；落位目录由 mod 自己的 events 包真实目录决定。
 
-**Independent Test**: `--test 84 84106`（无专属音效）与 `--test 266 266033`（有专属音效），检查 `sndfix.wad.client` 条目路径 + 进对局听声。
+**Independent Test**: `--test 84 84106`（无专属音效）与 `--test 266 266033`（有专属音效）检查 `sndfix.wad.client` 条目路径，再进一局听声。
 
-### Tests for User Story 1（先写、先红）
+### Tests for User Story 1（先写、必须先红）
 
-- [ ] T009 [P] [US1] 新建 `tests/bugs/probe-sound-paths.ps1`：断言 `sndfix.wad.client` 内的音频条目目录 == mod wad 内 `*_sfx_events.bnk` 的目录；对当前代码必须 FAIL 并落盘 `tests/bugs/out/red-us1-sound-paths.txt`
-- [ ] T010 [P] [US1] 新建 `tests/bugs/probe-sound-cache.ps1`：连续两次 `--test`，第二次日志不得含 `extracting`；对当前代码 FAIL（无缓存键失效判定）
+- [ ] T011 [P] [US1] 新建 `tests/bugs/probe-sound-paths.ps1`：解 mod wad 取 `*_sfx_events.bnk` 目录，与 `sndfix.wad.client` 内音频条目目录比对必须相等；对当前代码 FAIL 并落盘 `tests/bugs/out/red-us1-sound-paths.txt`
+- [ ] T012 [P] [US1] 新建 `tests/bugs/probe-sound-cache.ps1`：连续两次 `--test 84 84106`，第二次注入器日志不得含 `extracting`，且第二次耗时 ≤ 1 s；对当前代码 FAIL 落盘 `tests/bugs/out/red-us1-sound-cache.txt`
 
 ### Implementation for User Story 1
 
-- [ ] T011 [US1] 实现 `SoundBankPlan ResolveSoundPlan(int champ, int skin, string modWadPath)`：解 mod wad 取 `*_sfx_events.bnk` 相对目录 → 目标 `<champ>_base_sfx_audio.bnk` 同目录，路径 `cslol-bridge/injector/RoseCslolInjector.cs`（D1/FR-001）
-- [ ] T012 [US1] 实现音频来源解析 `ResolveAudioSource(plan, index)`：优先 `skins/skinNN/` 后缀匹配 `_skin<NN>_sfx_audio.bnk`，否则 `skins/base/` 的 base 包，返回 `(source, relPath, bytes)`（FR-002/R4）
-- [ ] T013 [US1] 重写 `ApplySoundFix`：用 T011/T012 的结果 `wad-make` 出 `sndfix.wad.client`（条目路径 = `plan.targetRelPath`），不再拼任何 `skins/base` 字面量（H1）
-- [ ] T014 [US1] 无 events 包或音频全缺时走 fail-soft：`soundfix skipped: no events bank in <mod>` / `soundfix: no audio bank`，不生成空 wad（FR-002/G4）
-- [ ] T015 [US1] 写 `SndfixCacheEntry` 并接入缓存命中/失效（T008 的结构），命中日志 `soundfix: cached <champ>/<skin>`（FR-004）
-- [ ] T016 [US1] 新增 `--test-sound <champ> <skin>` 入口：只做 T011–T014 并打印 plan JSON，便于无对局验证（H5）
-- [ ] T017 [US1] 跑 T009/T010 探针，必须转绿并落盘 `tests/bugs/out/green-us1-*.txt`
+- [ ] T013 [US1] 实现 `SoundBankPlan ResolveSoundPlan(int champ, int skin, string modWadPath)`（实体 E1）：解 mod wad → 收集 `*_sfx_events.bnk` 相对目录 → `targetRelPath = 同目录 + "/<champ>_base_sfx_audio.bnk"`；无 events 包返回 null（FR-001）
+- [ ] T014 [US1] 实现 `ResolveAudioSource(plan, bankIndex)`：优先后缀匹配 `_skin<NN>_sfx_audio.bnk`（`NN = skin % 1000` 两位补零，允许任意前缀如 `mode_jade_akali_skin301_...`），否则 `skins/base/` 的 base 包；返回 `(audioSource, relPath, bytes)`（FR-002 / R4）
+- [ ] T015 [US1] 重写 `ApplySoundFix` 主体：用 T013/T014 结果 + `wad-make.exe` 生成 `sndfix.wad.client`，条目路径严格等于 `plan.targetRelPath`；**删除**全部 `assets/sounds/.../skins/base/` 字面量拼接与"重命名成 base 名"的逻辑（FR-001 / H1）
+- [ ] T016 [US1] fail-soft 分支：`soundfix skipped: no events bank in <mod>`、`soundfix: no audio bank for <champ>_skin<NN>`；任何缺失都不得生成空 wad、不得阻断皮肤注入（FR-002 / G4）
+- [ ] T017 [US1] 接入 T009 缓存：命中直接 `File.Copy` wad 并打 `soundfix: cached <champ>/<skin>`；`modWadLength`/`targetRelPath`/文件缺失任一变化则重建（FR-004）
+- [ ] T018 [US1] 新增入口 `--test-sound <champ> <skin>`：仅跑 T013–T016 并打印 `SoundBankPlan` JSON + exit code（0 成功 / 2 无音效可做 / 3 缺工具），便于无对局验证（H5）
+- [ ] T019 [US1] 跑 T011/T012，转绿并落盘 `tests/bugs/out/green-us1-sound-paths.txt`、`green-us1-sound-cache.txt`
 
-**Checkpoint**: US1 独立可用（声音正确 + 缓存生效）。
+**Checkpoint**: US1 独立可用（声音正确 + 二次注入 ≤1 s）。
 
 ---
 
 ## Phase 4: User Story 2 - 路径不写死、不猜 (Priority: P1)
 
-**Goal**: 任意布局/语言/英雄都能定位；音效落位只信真实数据。
+**Goal**: 任意布局/语言/英雄都能定位；落位只信真实数据。
 
-**Independent Test**: 三布局 `--probe` 全 0；静态检查 0 命中。
+**Independent Test**: 三种布局 `--probe` 全 exit 0；静态检查 0 命中。
 
-- [ ] T018 [P] [US2] 扩充 `tests/bugs/probe-paths.ps1`：新增断言「`sndfix.wad.client` 与 `pending.json` 路径不落在安装目录内」「`--probe` 的 `overlay=` 指向 `%LOCALAPPDATA%`」
-- [ ] T019 [US2] 复核 `RoseCslolPaths.cs`：确保 `--probe` 的 `game/client/lockfile` 只来自 config 与相对探测（不改逻辑，只补 `Source` 输出与注释）
-- [ ] T020 [US2] 把 `injection/overlay/cslol_manager.py` 里剩余任何路径拼接改为调用 `--probe`（grep `Rose` 下 `os.path.join` 与 `Path(` 的可疑硬编码）
-- [ ] T021 [US2] 跑 `tools/check-hardcoded-paths.ps1`，确保工作区 0 命中、`-Ref HEAD` 仍能报 ≥5（探针自检）
+- [ ] T020 [P] [US2] 扩充 `tests/bugs/probe-paths.ps1`：新增 `--probe` 七键齐全断言、`overlay=` 必须位于 `%LOCALAPPDATA%\Rose` 下、`tools=` 必须存在 `RoseCslol.exe`（FR-005）
+- [ ] T021 [US2] 复核 `cslol-bridge/injector/RoseCslolPaths.cs`：`game/client/lockfile` 只来自 config 与相对探测，补齐 `source=` 语义注释；缺失关键项必须返回 `Complete=false` → `--probe` 退码 3（FR-005/FR-006）
+- [ ] T022 [US2] 审计 `injection/overlay/cslol_manager.py` 中所有路径拼接（`Path(`、`os.path.join`），能由 `--probe` 取得的一律改为消费 `_probe_paths()`，不留第二套推导（FR-006）
+- [ ] T023 [US2] 跑 `tools/check-hardcoded-paths.ps1`：工作区必须 `0 hits` 且退码 0；`-Ref HEAD~3` 必须 ≥5 命中（自检探针有效，FR-006）
+- [ ] T024 [US2] 手工三布局验证：复制 `%LOCALAPPDATA%\Rose\config.ini` 改写 `leaguepath` 指向 `D:\GAME\lol\英雄联盟(26)` 之类路径，`--probe` 仍 exit 0（FR-011 前置）
 
 **Checkpoint**: US2 与 US1 可同时成立。
 
@@ -83,42 +87,46 @@ description: "Task list for 003-distributable-app-and-sound"
 
 **Goal**: 干净环境装完即用。
 
-- [ ] T022 [P] [US3] `cslol-bridge/setup/rose-inno.iss`：`[Run]` 增加 `--probe` 自检（输出 `%LOCALAPPDATA%\Rose\logs\install-probe.txt`，失败不阻塞）
-- [ ] T023 [P] [US3] `cslol-bridge/setup/rose-inno.iss`：确认 `[Files]` 含 `Pengu Loader\plugins\rose-skin-bridge\index.js`，且 `[UninstallDelete]` 保留 `_internal\injection\tools\hashes.game.txt` 与用户数据
-- [ ] T024 [US3] `cslol-bridge/setup/build-inno.ps1`：构建后打印产物大小与内嵌文件数，便于回归比对
-- [ ] T025 [US3] 用 `/VERYSILENT /CURRENTUSER /DIR=%TEMP%\rose-003` 安装 → 校验插件、`--probe`、`install-probe.txt`；再卸载校验目录消失、`skins` 保留
+- [ ] T025 [P] [US3] `cslol-bridge/setup/rose-inno.iss` 的 `[Run]` 增加安装后自检：`cmd /c ... RoseCslol.exe --probe > "%LOCALAPPDATA%\Rose\logs\install-probe.txt" 2>&1`，`flags: runhidden waituntilterminated`，失败不阻塞（FR-010 / R5）
+- [ ] T026 [P] [US3] `cslol-bridge/setup/rose-inno.iss` 校验 `[Files]` 覆盖 `_internal\Pengu Loader\plugins\rose-skin-bridge\index.js`，并确认 `[UninstallDelete]` 保留 `_internal\injection\tools\hashes.game.txt` 与用户数据（FR-010）
+- [ ] T027 [US3] `cslol-bridge/setup/build-inno.ps1` 构建后打印产物字节数与暂存文件数，便于回归比对（T028 的判据来源）
+- [ ] T028 [US3] 干净环境安装回归：`/VERYSILENT /CURRENTUSER /DIR=%TEMP%\rose-003` → 校验插件、`RoseCslol.exe --probe`、`install-probe.txt` 七行；随后 `unins000.exe /VERYSILENT` → 目录消失、`%LOCALAPPDATA%\Rose\skins` 保留（FR-010/FR-011）
+- [ ] T029 [US3] 中文/空格/括号路径回归：装到 `%TEMP%\Rose 换肤(测试)` 后跑 `--probe` 与 `--test 266 266033`，两者都必须成功（FR-011）
 
 **Checkpoint**: US3 独立可交付。
 
 ---
 
-## Phase 6: User Story 4 - 日志收敛 (Priority: P3)
+## Phase 6: User Story 4 - 日志收敛与决策可见 (Priority: P3)
 
-- [ ] T026 [P] [US4] 审计 `RoseCslolInjector.cs` 所有 `Log(` 调用，确保失败分支唯一且含"缺什么/怎么办"（H3/H6、FR-012）
-- [ ] T027 [US4] `PushServer` 对重复推送返回 `already` 且不打日志；冲突推送打 `ignored (player picked N)`（FR-007）
-- [ ] T028 [US4] 新增 `tests/bugs/probe-log-noise.ps1`：同一 (champ,skin) 连推 5 次，`push:` 行数 == 1
+- [ ] T030 [P] [US4] 审计 `cslol-bridge/injector/RoseCslolInjector.cs` 全部 `Log(` 调用：每个失败分支唯一、含"缺什么/怎么办"；删除重复刷屏点（FR-012）
+- [ ] T031 [US4] `PushServer`：重复 (champ,skin) 返回 `already` 且**不打日志**；与 `_userSkin` 冲突的 `session/phase` 打 `push: champ=N skin=M ignored (player picked K)`（FR-007）
+- [ ] T032 [US4] 游戏已运行场景：`_gameLive` 时走 `PopulateLive` 原地换包并打 `live overlay swapped`，禁止杀 `runoverlay`（FR-008 / R6-H3 之外的 live 语义）
+- [ ] T033 [US4] 加载名默认关闭复核：`ROSE_LOADING_NAME` 未设时 `set_pending_skin` 不打名字日志、删除遗留 `pending.json`；设 `1` 时才生成（FR-009）
+- [ ] T034 [US4] 新建 `tests/bugs/probe-log-noise.ps1`：同一 (champ,skin) 连推 5 次，`injector.log` 中 `push:` 行数必须为 1；落盘 `green-us4-log-noise.txt`
 
 ---
 
 ## Phase 7: Polish & Release
 
-- [ ] T029 [P] 更新 `specs/003-distributable-app-and-sound/validation.md`（探针结果表 + 未覆盖项）
-- [ ] T030 重编注入器并部署到 `D:\cslol\Rose\_internal\rose-cslol\RoseCslol.exe`（先 `Stop-Process RoseCslol,mod-tools,runoverlay`）
-- [ ] T031 PyInstaller 重打包 Rose（`venv312`，`Rose.spec`）并 `robocopy dist\Rose D:\cslol\Rose /E /XF RoseCslol.exe`
-- [ ] T032 `build-inno.ps1 -Version 1.5.10` 重出 `setup.exe`，记录大小
-- [ ] T033 装/卸回归 + `tests/bugs/run-all.ps1` 全绿（含新探针）
-- [ ] T034 提交推送（`git -c http.proxy=http://127.0.0.1:30000 push`，token remote）并更新 release `v1.5.10-cslol` 资产（`curl.exe` 直连 `uploads.github.com`）
+- [ ] T035 [P] 更新 `tests/bugs/run-all.ps1`：纳入 `probe-sound-paths` / `probe-sound-cache` / `probe-log-noise`，输出 `probes: N passed, 0 failed`
+- [ ] T036 [P] 写 `specs/003-distributable-app-and-sound/validation.md`：每条 FR 对应实际证据（命令 + 输出摘要），未覆盖项单列
+- [ ] T037 重编注入器（`csc` → `%TEMP%\RoseCslol.exe`）并部署到 `D:\cslol\Rose\_internal\rose-cslol\RoseCslol.exe`；部署前 `Stop-Process RoseCslol,mod-tools,runoverlay`
+- [ ] T038 PyInstaller 重打包 Rose（`venv312` + `Rose.spec`）→ `robocopy dist\Rose D:\cslol\Rose /E /XF RoseCslol.exe` → 启动验证日志无 Traceback
+- [ ] T039 `build-inno.ps1 -Version 1.5.10` 重出安装包，记录字节数并与 T027 输出比对
+- [ ] T040 提交推送（`git -c http.proxy=http://127.0.0.1:30000 push`，token remote 用完恢复）并更新 release `v1.5.10-cslol` 资产（`curl.exe` 直连 `uploads.github.com`，HEAD 校验 200）
 
 ---
 
-## Dependencies
+## Dependencies & Execution Order
 
-- Phase 2 阻塞所有用户故事（T004–T008）
-- US1（T009–T017）与 US2（T018–T021）可并行；US3/US4 在 Foundational 后即可并行
-- T030–T034 依赖所有选中的故事完成
+- **Phase 2 阻塞所有用户故事**（T005–T010）
+- **US1（T011–T019）与 US2（T020–T024）可并行**；US3、US4 在 Phase 2 后即可并行
+- T037–T040 依赖所有选中的故事完成；T040 最后
 
 ## Notes
 
-- 每条探针必须有"先红后绿"证据落盘到 `tests/bugs/out/`
-- 音效路径禁止任何字面量目录拼接（G7 是本特性核心 gate）
-- 提交粒度：一个故事一次提交，消息带 `feat(003)` / `fix(003)` 前缀
+- 每条探针必须有"先红后绿"证据落盘 `tests/bugs/out/`
+- 音效落位**禁止任何字面量目录拼接**（plan gate G7，本特性核心）
+- 提交粒度：一个故事一次提交，前缀 `feat(003)` / `fix(003)` / `test(003)`
+- 部署注入器前必须杀 `Rose,RoseCslol,mod-tools,runoverlay`，否则 `CS0016`/复制被拒
