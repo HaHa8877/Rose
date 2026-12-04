@@ -26,24 +26,32 @@ Get-Process RoseCslol,mod-tools,runoverlay -ErrorAction SilentlyContinue | Stop-
 
 ## 3. 音效落位（核心）
 
+音效不再是 `sndfix.wad.client`，而是**独立 mod 目录** `work\mods\sndfix_<skin>\WAD\<英雄>.wad.client`：
+cslol 只接受「文件名等于游戏已有 wad」的 wad，叫 `sndfix` 会被拒（`error: Failed to find base wad for: sndfix`）。
+
 ```powershell
+& "$env:TEMP\RoseCslol.exe" --test-sound 84 84106        # 只解析，不建 overlay
 & "$env:TEMP\RoseCslol.exe" --test 84 84106
-$wad = "$env:LOCALAPPDATA\Rose\cslol-bridge\work\mods\rose_84106\WAD\sndfix.wad.client"
+$wad = "$env:LOCALAPPDATA\Rose\cslol-bridge\work\mods\sndfix_84106\WAD\Akali.wad.client"
 Test-Path $wad
 ```
 
-**期望**：日志出现 `soundfix: borrowing base audio`（84106 无专属音效），`sndfix.wad.client` 存在且**条目路径为** `assets/sounds/wwise2016/sfx/characters/akali/skins/base/akali_base_sfx_audio.bnk`。
-**失败判据**：条目路径写成 `skins/skin106/...`（错目录）或 `sndfix.wad.client` 缺失。
+**期望**：`--test-sound` 输出 JSON，`audioSource` 为 `skin`（英雄自带该皮肤音效）或 `base`（借原皮音效）；
+日志出现 `soundfix: skin 106 ships no audio, borrowing the base bank (akali_base_sfx_audio.bnk)` 或 `soundfix: using <bank> at <path>`；
+`sndfix_84106\WAD\Akali.wad.client` 存在，解开后条目路径落在 `assets/sounds/wwise2016/sfx/characters/akali/skins/base/`。
+若该 fantome 本身不带 events bank，日志是 `soundfix skipped: no events bank in Akali.wad.client`，游戏保留自带音效，不算失败。
+**失败判据**：`sndfix` 目录缺失且日志没有 `no events bank`；或条目落在 `skins/` 之外的槽位；或 `mkoverlay failed`。
 
 ## 4. 音效缓存
 
 ```powershell
+Remove-Item "$env:LOCALAPPDATA\Rose\cslol-bridge\overlay-cache\84" -Recurse -Force -ErrorAction SilentlyContinue
 & "$env:TEMP\RoseCslol.exe" --test 84 84106
-Select-String -Path "$env:LOCALAPPDATA\Rose\cslol-bridge\injector.log" -Pattern 'extracting|soundfix: cached' | Select-Object -Last 3
+Select-String -Path "$env:LOCALAPPDATA\Rose\cslol-bridge\injector.log" -Pattern "extracting|soundfix: cached|overlay cache hit" | Select-Object -Last 4
 ```
 
-**期望**：第二次只有 `soundfix: cached`，无 `extracting`；耗时 ≤1 s。
-**失败判据**：仍出现 `soundfix: extracting <champ>.wad.client`。
+**期望**：第一次解包，第二次只有 `overlay cache hit`（音效缓存命中时日志为 `soundfix: cached 84/84106`），整体 ≤1 s。
+**失败判据**：第二次仍出现 `extracting 84106.fantome` 或 `soundfix: extracting`。
 
 ## 5. 静态检查
 

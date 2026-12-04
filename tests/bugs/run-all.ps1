@@ -1,9 +1,19 @@
 ﻿<#
-Run every 002 probe. Exit 1 when any probe fails.
+Run every probe (002 regressions plus the 003 sound, layout and timing ones).
+Exit 1 when any probe fails.
 #>
 param([string]$Root)
 if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
-$probes = @('probe-paths.ps1', 'probe-loading-name.ps1', 'probe-overlay-reuse.ps1', 'probe-sound-paths.ps1', 'probe-sound-cache.ps1')
+$probes = @(
+    'probe-paths.ps1',
+    'probe-loading-name.ps1',
+    'probe-overlay-reuse.ps1',
+    'probe-sound-paths.ps1',
+    'probe-sound-cache.ps1',
+    'probe-sound-matrix.ps1',
+    'probe-layouts.ps1',
+    'probe-inject-timing.ps1'
+)
 $pass = 0; $fail = 0
 foreach ($p in $probes) {
     $path = Join-Path $PSScriptRoot $p

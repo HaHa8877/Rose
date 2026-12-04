@@ -147,3 +147,4 @@ cslol-bridge/injector/*.exe
 tests/bugs/baseline-injector.log
 .dsh/
 .specify/feature.json
+tests/bugs/out/

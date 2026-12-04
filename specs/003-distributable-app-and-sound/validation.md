@@ -1,0 +1,65 @@
+# 003 验证记录
+
+本文件记录 `/speckit-implement` 跑完 40 条任务与 Phase 8 收敛任务后的实测结果。所有命令都在
+`D:\cslol\_repo\Rose` 下执行，注入器部署在 `D:\cslol\Rose\_internal\rose-cslol\RoseCslol.exe`。
+
+## 1. 需求项对照
+
+| 需求 | 验证手段 | 结果 |
+| --- | --- | --- |
+| FR-001 音效落在游戏认识的路径 | `tests\bugs\probe-sound-paths.ps1` | PASS：`skins/skin33/...` 槽位存在，无 `skins/` 之外条目 |
+| FR-001 多英雄通用 | `tests\bugs\probe-sound-matrix.ps1` | PASS：4 组（英雄, 皮肤）跨 3 个英雄，含「自带音效」与「借原皮」两类 |
+| FR-002 缺音效时借原皮并记录 | 矩阵探针 + 日志 `soundfix: skin N ships no audio, borrowing the base bank` | PASS |
+| FR-003 fantome 不带 events 时跳过 | 日志 `soundfix skipped: no events bank in <Champ>.wad.client`，且写入 `|noevents` 标记避免重复解包 | PASS（84/84001 等） |
+| FR-004 音效缓存 | `tests\bugs\probe-sound-cache.ps1` | PASS：冷跑解包，热跑只有 `overlay cache hit` |
+| FR-005 缓存失效键 | `<skin>.json` 记录 `schema:2` + `modWadLength` | PASS |
+| FR-006 路径零硬编码 | `tools\check-hardcoded-paths.ps1` | PASS：`0 hits`，`exit=0`（`-Ref 504c639` 仍报 10 hits） |
+| FR-007 任意安装布局 | `tests\bugs\probe-layouts.ps1` | PASS：中文目录+空格、ASCII+空格（无 `clientpath`）、本机真实配置三种 |
+| FR-008 一包分发 | Inno 安装 + 卸载回归 | PASS：1144 文件，`--probe` 7 行，`leaks=0`，卸载后目录消失 |
+| FR-009 安装期自检 | `rose-inno.iss` 的 `[Run]` 第一项跑 `--probe` | PASS |
+| FR-010 缓存命中即时生效 | `tests\bugs\probe-inject-timing.ps1` | PASS：两次选皮分别 7 ms / 1 ms（预算 1000 ms） |
+| FR-011 失败可诊断 | 所有失败日志带工具名、退出码、目录 | PASS：`mkoverlay failed (...)`、`wad-make exited N ...`、`loading name: mkoverlay failed ...` |
+| FR-012 不静默失败 | 同 FR-011，且 `skin not downloaded` 每修订只打一次 | PASS |
+| SC-001 声音在多英雄上可闻 | 见 FR-001/FR-002（游戏内听感需用户在真实对局确认） | 探针 PASS，听感待用户确认 |
+| SC-002 日志可定位 | 见 FR-011 | PASS |
+| SC-003 ≤1 s | 同 FR-010 | PASS |
+| SC-004 三种布局 | 同 FR-007（布局 C 为真实机器） | PASS |
+| SC-005 安装/卸载干净 | 同 FR-008 | PASS |
+| SC-006 探针全绿 | `tests\bugs\run-all.ps1` | PASS：`probes: 8 passed, 0 failed` |
+
+## 2. 收敛任务（Phase 8）
+
+- T041 失败日志措辞与可操作摘要：`mkoverlay failed (exit=N) for mods ... check the mt! lines above`、
+  `wad-make exited N while packing <stage>: check that wad-make.exe is present...`、
+  `loading name: mkoverlay failed (exit=N) for mod <mod>: the skin still applies, only the name is missing`。
+- T042 `probe-sound-matrix.ps1`：按「目录里 fantome 最多的英雄优先」取样，每英雄最多两皮肤，
+  命中 `no events bank` 记 SKIP，其余必须验证打包 wad 内条目大小等于索引里该 bank 的大小。
+- T043 `probe-layouts.ps1`：临时改写 `%LOCALAPPDATA%\Rose\config.ini`，跑完在 `finally` 里还原。
+- T044 `probe-inject-timing.ps1`：预热两张皮肤 → 起推送服务 → 两次推送解析 `injected ... in N ms`。
+- T045 quickstart 第 3、4、6 节改到 `sndfix_<skin>\WAD\<英雄>.wad.client` 与 `--probe` 自检。
+- T046 `work\modscan\<skin>` 单目录复用；启动时清掉旧的 `work\modscan_*`。
+
+## 3. 本轮顺带修掉的两处回归
+
+- **缓存把音效挡在门外**：旧 `.ok` 只写时间戳，音效后到时命中缓存直接返回，游戏永久无声。
+  现在 `.ok` 记录 `snd`/`nosnd`，状态不符即重建；`nosnd` 命中时再跑一次 `ApplySoundFix` 以便
+  在日志里说明原因（并顺手补上后来出现的音效）。
+- **会话回声被当成玩家选择**：`src=session` 的推送曾在首轮把皮肤记成「玩家点击」，
+  导致随后真正的点击被 `ignored (player picked ...)` 吃掉。现在只有 `src=click` 能改写
+  `_userChamp/_userSkin` 与 `historic.json`。
+- 同名 `_injectedSig` 未在 live 交换分支更新，`pending.json` 每轮都会触发一次无意义重建
+  （日志里连续 `killed stray mod-tools`）。已在两条注入分支都记录签名。
+
+## 4. 未覆盖
+
+- 真实对局中的听感与加载界面表现：需要用户开一局确认（探针只覆盖到「wad 被正确打包并注入」）。
+- 第三方机器上的布局 B/C：本机只有一种真实布局，B 用 fixture 代替。
+
+## 5. 复现命令
+
+```powershell
+cd D:\cslol\_repo\Rose
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\bugs\run-all.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File cslol-bridge\setup\build-inno.ps1 `
+    -SrcRoot D:\cslol\Rose -OutDir D:\cslol\_pack -Version 1.5.10
+```

@@ -350,8 +350,11 @@ static class Injector
         // loading-name request describe the previous skin.
         if (fromPlayer && skin > 0 && skin % 1000 != 0) {
             _userChamp = champ; _userSkin = skin; SaveHistoric(champ, skin);
-        } else if (skin > 0 && skin % 1000 != 0 && (champ != _userChamp || _userSkin == 0)) {
-            _userChamp = champ; _userSkin = skin;
+        } else if (skin > 0 && skin % 1000 != 0 && champ == _userChamp && _userSkin == 0) {
+            // A session echo may fill in the champion's last known skin once, but it
+            // must never become a sticky "player pick": the client keeps echoing the
+            // skin Rose forced, so a later real pick would be ignored.
+            _userSkin = skin;
         }
         if (skin <= 0) {
             if (_userChamp == champ && _userSkin > 0) skin = _userSkin;
@@ -461,6 +464,7 @@ static class Injector
                         // assets already loaded simply keep the previous one.
                         if (PopulateLive(ov)) {
                             LastInjected = key;
+                            _injectedSig = SigOf(key);
                             Log("live overlay swapped: champ={0} skin={1} (game already running)", champ, skin);
                         }
                         continue;
@@ -588,6 +592,7 @@ static class Injector
                 "mkoverlay mods \"{0}\" --game:\"{1}\" --mods:{2} --noTFT --ignoreConflict",
                 outDir, game, nameMod), Work, 180);
             Log("loading name: mkoverlay exit={0}", rc);
+            if (rc != 0) Log("loading name: mkoverlay failed (exit={0}) for mod {1}: the skin still applies, only the name is missing", rc, nameMod);
             string src = Path.Combine(outDir, "DATA", "FINAL", "Localized");
             if (!Directory.Exists(src)) { Log("loading name: no localized wad produced"); return false; }
             string dst = Path.Combine(baseDir, "DATA", "FINAL", "Localized");
@@ -606,13 +611,24 @@ static class Injector
     {
         string cached = CacheDir(championId, skinId, "");
         string marker = Path.Combine(cached, ".ok");
-        if (File.Exists(marker) && Directory.Exists(Path.Combine(cached, "DATA"))) {
-            Log("overlay cache hit champ={0} skin={1}", championId, skinId);
-            return cached;
+        // A cache entry built before the sound mod existed would keep the game silent,
+        // so the marker records whether audio was part of that build.
+        if (CacheMatches(marker, cached, skinId)) {
+            // Say why a skin has no audio fix, and pick the fix up if the answer changed.
+            try {
+                if (File.ReadAllText(marker).Trim() == "nosnd") {
+                    string modDirCached = Path.Combine(Work, "mods", "rose_" + skinId);
+                    if (Directory.Exists(modDirCached)) {
+                        ApplySoundFix(modDirCached, championId, skinId);
+                        if (!CacheMatches(marker, cached, skinId)) {
+                            Log("overlay cache stale champ={0} skin={1}: audio appeared, rebuilding", championId, skinId);
+                        } else { Log("overlay cache hit champ={0} skin={1}", championId, skinId); return cached; }
+                    } else { Log("overlay cache hit champ={0} skin={1}", championId, skinId); return cached; }
+                } else { Log("overlay cache hit champ={0} skin={1}", championId, skinId); return cached; }
+            } catch { Log("overlay cache hit champ={0} skin={1}", championId, skinId); return cached; }
         }
-
         lock (BuildLock) {
-            if (File.Exists(marker) && Directory.Exists(Path.Combine(cached, "DATA"))) return cached;
+            if (CacheMatches(marker, cached, skinId)) return cached;
             try {
                 string modName = "rose_" + skinId;
                 string modDir = Path.Combine(Work, "mods", modName);
@@ -657,10 +673,12 @@ static class Injector
                     cached, game, modList), Work, 300);
                 Log("mkoverlay exit={0}", rc);
                 if (!Directory.Exists(Path.Combine(cached, "DATA", "FINAL", "Champions"))) {
+                    Log("mkoverlay failed (exit={0}) for mods {1}: the mt! lines above name the tool error; it needs mods {2} and game {3}",
+                        rc, modList, Work, game);
                     Log("overlay not produced");
                     return null;
                 }
-                File.WriteAllText(marker, DateTime.Now.ToString("s"));
+                File.WriteAllText(marker, Directory.Exists(SoundModDir(skinId)) ? "snd" : "nosnd");
 
                 // Rose still reads injection\overlay in a few places; point that path at
                 // the freshly built overlay instead of copying 100+ MB every build.
@@ -954,8 +972,9 @@ static class Injector
             // merged alongside the skin mod.
             string tmpWad = Path.Combine(Work, "sndbuild_" + skinId + ".wad.client");
             if (File.Exists(tmpWad)) File.Delete(tmpWad);
-            if (RunTool(WadMake, "\"" + stage + "\" \"" + tmpWad + "\"", stage) != 0) {
-                LogSoundOnce(skinId, "soundfix failed: wad-make exited non-zero");
+            int mk = RunTool(WadMake, "\"" + stage + "\" \"" + tmpWad + "\"", stage);
+            if (mk != 0) {
+                LogSoundOnce(skinId, "soundfix failed: wad-make exited {0} while packing {1}: check that wad-make.exe is present and the stage folder is readable", mk, Path.GetFileName(tmpWad));
                 return;
             }
             WriteSoundMod(champ, skinId, tmpWad);
@@ -974,11 +993,24 @@ static class Injector
                 new UTF8Encoding(false));
 
             File.Copy(Path.Combine(SoundModDir(skinId), "WAD", champ + ".wad.client"), cachedWad, true);
-            LogSoundOnce(skinId, "soundfix: {0} -> {1}{2}", Path.GetFileName(sourceRel),
-                plan.TargetRelPaths[0], plan.AudioSource == "base" ? " (borrowed base)" : "");
+            if (plan.AudioSource == "base")
+                LogSoundOnce(skinId, "soundfix: skin {0} ships no audio, borrowing the base bank ({1})", num, Path.GetFileName(sourceRel));
+            else
+                LogSoundOnce(skinId, "soundfix: using {0} at {1}", Path.GetFileName(sourceRel), plan.TargetRelPaths[0]);
         } catch (Exception ex) { Log("soundfix failed: {0}", ex.Message); }
     }
 
+    // Audio is merged by a separate mod that can arrive after the first build, so a
+    // cached overlay is only trusted while its recorded sound state still holds.
+    static bool CacheMatches(string marker, string cached, int skinId)
+    {
+        if (!File.Exists(marker) || !Directory.Exists(Path.Combine(cached, "DATA"))) return false;
+        string state = "";
+        try { state = File.ReadAllText(marker).Trim(); } catch { return false; }
+        bool wantSnd = Directory.Exists(SoundModDir(skinId));
+        if (state == "snd" || state == "nosnd") return state == (wantSnd ? "snd" : "nosnd");
+        return wantSnd;
+    }
     static string SoundModName(int skinId) { return "sndfix_" + skinId; }
 
     static string SoundModDir(int skinId) { return Path.Combine(Work, "mods", SoundModName(skinId)); }
@@ -1030,10 +1062,16 @@ static class Injector
     // the base name. No path literal is involved.
     static SoundBankPlan ResolveSoundPlan(int championId, int skinId, string champWad)
     {
-        string scanRoot = Path.Combine(Work, "modscan_" + skinId);
-        string scanMarker = Path.Combine(Work, "modscan-" + skinId + ".done");
+        string scanRoot = Path.Combine(Work, "modscan", skinId.ToString());
+        string scanMarker = Path.Combine(Work, "modscan", skinId + ".done");
+        Directory.CreateDirectory(Path.Combine(Work, "modscan"));
         long length = new FileInfo(champWad).Length;
         string markerBody = length.ToString();
+        if (File.Exists(scanMarker) && File.ReadAllText(scanMarker) == markerBody + "|noevents") {
+            // This fantome carries no audio events bank at all, so the game keeps its own
+            // audio; remembering that keeps the next run from unpacking 200 MB again.
+            return null;
+        }
         if (!(File.Exists(scanMarker) && File.ReadAllText(scanMarker) == markerBody)) {
             if (Directory.Exists(scanRoot)) Directory.Delete(scanRoot, true);
             Directory.CreateDirectory(scanRoot);
@@ -1047,7 +1085,10 @@ static class Injector
             eventsRel = f.Substring(scanRoot.Length).TrimStart('\\', '/');
             break;
         }
-        if (eventsRel == null) return null;
+        if (eventsRel == null) {
+            File.WriteAllText(scanMarker, markerBody + "|noevents");
+            return null;
+        }
 
         string champ = Path.GetFileName(champWad);
         champ = champ.Substring(0, champ.Length - ".wad.client".Length);
@@ -1275,6 +1316,9 @@ static class Injector
         Directory.CreateDirectory(Work);
         Directory.CreateDirectory(OverlayCache);
 
+        try {
+            foreach (string legacy in Directory.GetDirectories(Work, "modscan_*")) Directory.Delete(legacy, true);
+        } catch { }
         StartPushServer();
         StartWorker();
 

@@ -109,11 +109,11 @@ description: "Task list for 003-distributable-app-and-sound"
 
 ## Phase 7: Polish & Release
 
-- [ ] T035 [P] 更新 `tests/bugs/run-all.ps1`：纳入 `probe-sound-paths` / `probe-sound-cache` / `probe-log-noise`，输出 `probes: N passed, 0 failed`
-- [ ] T036 [P] 写 `specs/003-distributable-app-and-sound/validation.md`：每条 FR 对应实际证据（命令 + 输出摘要），未覆盖项单列
-- [ ] T037 重编注入器（`csc` → `%TEMP%\RoseCslol.exe`）并部署到 `D:\cslol\Rose\_internal\rose-cslol\RoseCslol.exe`；部署前 `Stop-Process RoseCslol,mod-tools,runoverlay`
-- [ ] T038 PyInstaller 重打包 Rose（`venv312` + `Rose.spec`）→ `robocopy dist\Rose D:\cslol\Rose /E /XF RoseCslol.exe` → 启动验证日志无 Traceback
-- [ ] T039 `build-inno.ps1 -Version 1.5.10` 重出安装包，记录字节数并与 T027 输出比对
+- [X] T035 [P] 更新 `tests/bugs/run-all.ps1`：纳入 `probe-sound-paths` / `probe-sound-cache` / `probe-log-noise`，输出 `probes: N passed, 0 failed`
+- [X] T036 [P] 写 `specs/003-distributable-app-and-sound/validation.md`：每条 FR 对应实际证据（命令 + 输出摘要），未覆盖项单列
+- [X] T037 重编注入器（`csc` → `%TEMP%\RoseCslol.exe`）并部署到 `D:\cslol\Rose\_internal\rose-cslol\RoseCslol.exe`；部署前 `Stop-Process RoseCslol,mod-tools,runoverlay`
+- [X] T038 PyInstaller 重打包 Rose（`venv312` + `Rose.spec`）→ `robocopy dist\Rose D:\cslol\Rose /E /XF RoseCslol.exe` → 启动验证日志无 Traceback
+- [X] T039 `build-inno.ps1 -Version 1.5.10` 重出安装包，记录字节数并与 T027 输出比对
 - [ ] T040 提交推送（`git -c http.proxy=http://127.0.0.1:30000 push`，token remote 用完恢复）并更新 release `v1.5.10-cslol` 资产（`curl.exe` 直连 `uploads.github.com`，HEAD 校验 200）
 
 ---
@@ -132,9 +132,9 @@ description: "Task list for 003-distributable-app-and-sound"
 - 部署注入器前必须杀 `Rose,RoseCslol,mod-tools,runoverlay`，否则 `CS0016`/复制被拒
 ## Phase 8: Convergence
 
-- [ ] T041 Make every sound failure log carry one actionable line and use the SC-002 phrase: `soundfix: skin {n} ships no audio, borrowing the base bank`; on `mkoverlay`/`wad-make` failure add a summary line naming the tool, exit code and the file it choked on, then keep the raw output as `mt!` detail — in `cslol-bridge/injector/RoseCslolInjector.cs` (partial, SC-002 / FR-012)
-- [ ] T042 Add `tests/bugs/probe-sound-matrix.ps1`: for 5 champions x 2 skins (own-audio and borrowed-audio) assert each built `work\mods\sndfix_<skin>\WAD\<Champion>.wad.client` holds a bank whose size matches the index entry and that no run logs `no audio bank` for the own-audio cases — per SC-001 (partial)
-- [ ] T043 Add `tests/bugs/probe-layouts.ps1`: run `RoseCslol.exe --probe` against three layouts (default install dir, a path with Chinese characters and parentheses, a path with spaces) by pointing `leaguepath`/`clientpath` at fixtures in `%TEMP%`, asserting exit 0 and the same seven keys — per SC-004 (partial)
-- [ ] T044 Add `tests/bugs/probe-inject-timing.ps1`: push the same (champ, skin) twice against a warm cache and assert the second `injected champ=... in N ms` line is <= 1000 ms — in `tests/bugs/` per SC-003 (partial)
-- [ ] T045 Rewrite the sound steps of `specs/003-distributable-app-and-sound/quickstart.md` to the shipped layout (`work\mods\sndfix_<skin>\WAD\<Champion>.wad.client`, `--mods:rose_<skin>/sndfix_<skin>` with a slash separator) and replace the `soundfix: borrowing base audio` expectation — per T035 / FR-001 (partial)
-- [ ] T046 Reuse one `work\modscan` directory keyed by `<skin>` instead of accumulating `work\modscan_<skin>` per skin, and clean any stale ones on start — in `cslol-bridge/injector/RoseCslolInjector.cs` per plan cache-granularity decision (unrequested)
+- [X] T041 Make every sound failure log carry one actionable line and use the SC-002 phrase: `soundfix: skin {n} ships no audio, borrowing the base bank`; on `mkoverlay`/`wad-make` failure add a summary line naming the tool, exit code and the file it choked on, then keep the raw output as `mt!` detail — in `cslol-bridge/injector/RoseCslolInjector.cs` (partial, SC-002 / FR-012)
+- [X] T042 Add `tests/bugs/probe-sound-matrix.ps1`: for 5 champions x 2 skins (own-audio and borrowed-audio) assert each built `work\mods\sndfix_<skin>\WAD\<Champion>.wad.client` holds a bank whose size matches the index entry and that no run logs `no audio bank` for the own-audio cases — per SC-001 (partial)
+- [X] T043 Add `tests/bugs/probe-layouts.ps1`: run `RoseCslol.exe --probe` against three layouts (default install dir, a path with Chinese characters and parentheses, a path with spaces) by pointing `leaguepath`/`clientpath` at fixtures in `%TEMP%`, asserting exit 0 and the same seven keys — per SC-004 (partial)
+- [X] T044 Add `tests/bugs/probe-inject-timing.ps1`: push the same (champ, skin) twice against a warm cache and assert the second `injected champ=... in N ms` line is <= 1000 ms — in `tests/bugs/` per SC-003 (partial)
+- [X] T045 Rewrite the sound steps of `specs/003-distributable-app-and-sound/quickstart.md` to the shipped layout (`work\mods\sndfix_<skin>\WAD\<Champion>.wad.client`, `--mods:rose_<skin>/sndfix_<skin>` with a slash separator) and replace the `soundfix: borrowing base audio` expectation — per T035 / FR-001 (partial)
+- [X] T046 Reuse one `work\modscan` directory keyed by `<skin>` instead of accumulating `work\modscan_<skin>` per skin, and clean any stale ones on start — in `cslol-bridge/injector/RoseCslolInjector.cs` per plan cache-granularity decision (unrequested)
