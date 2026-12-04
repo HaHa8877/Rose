@@ -134,3 +134,21 @@ apart. The injector used to start a 30 s overlay build for the first of them.
 - Witness: four picks 900 ms apart on champion 103 → `pick settled: 103/103012 (carousel moved 3 time(s) first)`
   → a single `injected champ=103 skin=103012 in 4292 ms`; no intermediate build.
 - `tests/bugs/run-all.ps1` → `probes: 10 passed, 0 failed`.
+## Silent skills (2026-12-05)
+
+A custom skin often ships its own `*_sfx_events.bnk` that points at an audio bank the
+fantome does not contain, so every skill ran silent while the visuals were fine.
+Measured on Yone 777065: the mod carried a 14,009 B events bank that replaced the game's
+13,992 B one, and the audio it referenced was never in the package.
+
+- `StripModEvents()` drops the mod's events bank and remembers its folder
+  (`work\mods\rose_<skin>\rose-events.txt`) before the wad is repacked, so the game's own
+  events bank plays the champion again.
+- `RecoverEventsDir()` re-reads that folder from the fantome for mods stripped by an
+  earlier build, and `ResolveSoundPlan()` uses the note when the wad no longer has events.
+- `BuildBaseOverlay()` now deletes the overlay marker when the cache is stale
+  (`the skin mod was pruned`, `audio appeared`); before this, those branches logged
+  "rebuilding" and returned the cached overlay a line later.
+- Verified: `overlay-cache\777\777065\...\Yone.wad.client` now carries the game's
+  13,992 B events bank (sha256 85862CB6…) plus both audio banks untouched.
+- `tests/bugs/run-all.ps1` → `probes: 10 passed, 0 failed`.

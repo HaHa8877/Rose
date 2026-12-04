@@ -649,6 +649,75 @@ static class Injector
         } catch (Exception ex) { Log("loading name merge failed: {0}", ex.Message); return false; }
     }
 
+    // A custom skin often ships its own sfx events bank that points at an audio bank the
+    // mod does not contain - the match then runs with every skill silent. The game's own
+    // events bank already knows how to play this champion, so the mod is shipped without
+    // one and the original keeps working.
+    static void StripModEvents(int skinId, string wadPath)
+    {
+        try {
+            string stage = Path.Combine(Work, "strip_" + skinId);
+            if (Directory.Exists(stage)) Directory.Delete(stage, true);
+            if (RunTool(WadExtract, string.Format("\"{0}\" \"{1}\"", wadPath, stage), Work, 180) != 0) {
+                if (Directory.Exists(stage)) Directory.Delete(stage, true);
+                return;
+            }
+            string[] events = Directory.GetFiles(stage, "*_sfx_events.bnk", SearchOption.AllDirectories);
+            if (events.Length == 0) {
+                Directory.Delete(stage, true);
+                return;
+            }
+            // Remember where the events bank lived before dropping it: the audio bank has to
+            // land in that exact folder, and the mod wad no longer carries the evidence.
+            try {
+                string first = events[0];
+                string rel = first.Substring(stage.Length).TrimStart('\\', '/');
+                rel = ChampionBankIndex.Normalize(rel);
+                int cut = rel.LastIndexOf('/');
+                if (cut > 0) File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(wadPath)), "rose-events.txt"), rel.Substring(0, cut));
+            } catch { }
+            foreach (string f in events) File.Delete(f);
+            string tmp = wadPath + ".tmp";
+            int rc = RunTool(WadMake, string.Format("\"{0}\" \"{1}\"", stage, tmp), Work, 180);
+            Directory.Delete(stage, true);
+            if (rc != 0 || !File.Exists(tmp)) {
+                if (File.Exists(tmp)) File.Delete(tmp);
+                LogSoundOnce(skinId, "soundfix: could not drop the mod's events bank for skin {0}: the match may stay silent", skinId);
+                return;
+            }
+            File.Copy(tmp, wadPath, true);
+            File.Delete(tmp);
+            LogSoundOnce(skinId, "soundfix: dropped the mod's own sfx events bank for skin {0} ({1} file(s)) so the game's own events play", skinId, events.Length);
+        } catch (Exception ex) {
+            Log("soundfix: strip events failed for skin {0}: {1}", skinId, ex.Message);
+        }
+    }
+
+    // Older builds stripped the mod's events bank without remembering where it lived, which
+    // leaves the audio bank without a destination and the match silent. The fantome still
+    // knows the folder, so it is re-read once and cached beside the mod.
+    static void RecoverEventsDir(int skinId, string fantome)
+    {
+        try {
+            string note = Path.Combine(Work, "mods", "rose_" + skinId, "rose-events.txt");
+            if (File.Exists(note)) return;
+            using (var zip = ZipFile.OpenRead(fantome)) {
+                foreach (var e in zip.Entries) {
+                    string rel = e.FullName.Replace('\\', '/');
+                    int cut = rel.LastIndexOf('/');
+                    if (cut <= 0) continue;
+                    if (!rel.EndsWith("_sfx_events.bnk", StringComparison.OrdinalIgnoreCase)) continue;
+                    Directory.CreateDirectory(Path.GetDirectoryName(note));
+                    File.WriteAllText(note, rel.Substring(0, cut));
+                    LogSoundOnce(skinId, "soundfix: recovered the events folder for skin {0} from the fantome ({1})", skinId, rel.Substring(0, cut));
+                    return;
+                }
+            }
+        } catch (Exception ex) {
+            Log("soundfix: recover events folder failed for skin {0}: {1}", skinId, ex.Message);
+        }
+    }
+
     static string BuildBaseOverlay(int championId, int skinId, string fantome)
     {
         string cached = CacheDir(championId, skinId, "");
@@ -664,6 +733,9 @@ static class Injector
                     if (Directory.Exists(modDirCached)) {
                         string got = ApplySoundFix(modDirCached, championId, skinId);
                         if (got == "snd") {
+                            // The overlay on disk was built without the audio wad, so it has to
+                            // go: dropping the marker is what actually forces the rebuild.
+                            File.Delete(marker);
                             Log("overlay cache stale champ={0} skin={1}: audio appeared, rebuilding", championId, skinId);
                         } else {
                             // Record why there is no audio so the next run does not redo this work.
@@ -671,7 +743,10 @@ static class Injector
                             Log("overlay cache hit champ={0} skin={1}", championId, skinId);
                             return cached;
                         }
-                    } else { Log("overlay cache stale champ={0} skin={1}: the skin mod was pruned, rebuilding", championId, skinId); }
+                    } else {
+                        File.Delete(marker);
+                        Log("overlay cache stale champ={0} skin={1}: the skin mod was pruned, rebuilding", championId, skinId);
+                    }
                 } else { Log("overlay cache hit champ={0} skin={1}", championId, skinId); return cached; }
             } catch { Log("overlay cache hit champ={0} skin={1}", championId, skinId); return cached; }
         }
@@ -689,8 +764,11 @@ static class Injector
                     Log("extracting {0}.fantome", skinId);
                     ZipFile.ExtractToDirectory(fantome, stage);
                     Directory.CreateDirectory(Path.Combine(modDir, "WAD"));
-                    foreach (string f in Directory.GetFiles(Path.Combine(stage, "WAD"), "*.wad.client"))
-                        File.Copy(f, Path.Combine(modDir, "WAD", Path.GetFileName(f)), true);
+                    foreach (string f in Directory.GetFiles(Path.Combine(stage, "WAD"), "*.wad.client")) {
+                        string dst = Path.Combine(modDir, "WAD", Path.GetFileName(f));
+                        File.Copy(f, dst, true);
+                        StripModEvents(skinId, dst);
+                    }
                     string metaSrc = Path.Combine(stage, "META");
                     if (Directory.Exists(metaSrc)) {
                         Directory.CreateDirectory(Path.Combine(modDir, "META"));
@@ -704,6 +782,7 @@ static class Injector
                 // The audio wad is cached per (champion, skin) and keyed on the mod wad
                 // length, so this is cheap, and it also repairs mods extracted by an older
                 // build whose sound fix wrote banks to the wrong path.
+                RecoverEventsDir(skinId, fantome);
                 string soundState = ApplySoundFix(modDir, championId, skinId);
 
                 string game = FindGameDir();
@@ -1246,10 +1325,12 @@ static class Injector
         Directory.CreateDirectory(Path.Combine(Work, "modscan"));
         long length = new FileInfo(champWad).Length;
         string markerBody = length.ToString();
+        string eventsNote = Path.Combine(Work, "mods", "rose_" + skinId, "rose-events.txt");
         if (File.Exists(scanMarker) && File.ReadAllText(scanMarker) == markerBody + "|noevents") {
             // This fantome carries no audio events bank at all, so the game keeps its own
             // audio; remembering that keeps the next run from unpacking 200 MB again.
-            return null;
+            // Unless the folder was recovered: then the bank still has a home.
+            if (!File.Exists(eventsNote)) return null;
         }
         if (!(File.Exists(scanMarker) && File.ReadAllText(scanMarker) == markerBody)) {
             if (Directory.Exists(scanRoot)) Directory.Delete(scanRoot, true);
@@ -1265,6 +1346,29 @@ static class Injector
             break;
         }
         if (eventsRel == null) {
+            // The mod's own events bank was dropped on purpose (it pointed at audio the mod
+            // does not ship); the folder it used is cached beside the mod instead.
+            try {
+                string note = eventsNote;
+                if (File.Exists(note)) {
+                    string dir = File.ReadAllText(note).Trim().TrimEnd('/');
+                    if (dir.Length > 0) {
+                        string champ0 = Path.GetFileName(champWad);
+                        champ0 = champ0.Substring(0, champ0.Length - ".wad.client".Length);
+                        string low0 = champ0.ToLowerInvariant();
+                        string synthetic = dir + "/" + low0 + "_base_sfx_events.bnk";
+                        File.WriteAllText(scanMarker, markerBody);
+                        var p0 = new SoundBankPlan {
+                            Champion = champ0,
+                            ChampionId = championId,
+                            SkinId = skinId,
+                            EventsRelPath = ChampionBankIndex.Normalize(synthetic)
+                        };
+                        p0.TargetRelPaths.Add(ChampionBankIndex.Normalize(dir + "/" + low0 + "_base_sfx_audio.bnk"));
+                        return p0;
+                    }
+                }
+            } catch { }
             File.WriteAllText(scanMarker, markerBody + "|noevents");
             return null;
         }
