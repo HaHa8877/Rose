@@ -81,3 +81,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File cslol-bridge\setup\build-inn
 | T051 安装期留证 | FR-005 / SC-002 | `rose-inno.iss` 的 `ProbePaths()` 改为 `{cmd} /c ""<exe>" --probe > "<log>" 2>&1"`，先 `ForceDirectories('{localappdata}\Rose\logs')`；实测静默安装后 `install-probe.txt` 408 B / 7 行（`game=D:\wegameapps\英雄联盟\Game`、`lockfile=...\LeagueClient\lockfile`），安装 `exit=0`、1,144 文件；卸载 `exit=0`、目录消失、`historic.json` 与 probe 文件保留 | PASS |
 
 打包：`Rose换肤版-1.5.10-setup.exe` 55,636,793 B（2026-12-04 22:21）。
+## Phase 11 convergence (2026-12-04)
+
+| Task | Requirement | Evidence | Result |
+| --- | --- | --- | --- |
+| T052 | FR-011 `/DIR` must not be dropped silently | `docs/使用与更新手册.md` and `quickstart.md` now pass `/DIR="..."`; `[Code]` compares `RequestedDir()` with `ExpandConstant('{app}')` and logs + warns when they differ. Verified: unquoted path with spaces previously installed to the truncated `...\Temp\换肤`; quoted path installs to the full `...\换肤 测试 (26)` with 1,144 files. | PASS |
+| T053 | FR-002 / SC-002 wording matches the injector | Injector logs `soundfix: skin {0} ships no audio, borrowing the base bank ({1})`; `spec.md` SC-002 now says `borrowing`; `probe-sound-matrix.ps1` asserts the phrase on borrowed pairs and its absence on own-audio pairs. | PASS |
+| T054 | FR-012 one actionable line per failure | New `tests/bugs/probe-failure-logs.ps1` stubs `mod-tools.exe` with `wad-extract.exe`, asserts exactly one `mkoverlay failed (exit=` line with mods/work/game paths, no bare `mkoverlay exit=`, no `overlay not produced`, and no duplicate for a second push in the same process (`LogBuildFailureOnce`). | PASS |
+
+### Regression found and fixed during T053/T054
+
+The matrix probe exposed a real defect: an overlay cached as `nosnd` before audio support (or after `--prune` dropped `work\mods\rose_<skin>`) was returned as a hit without ever applying the audio fix, so a skin that does ship audio stayed silent. `ApplySoundFix` now returns the reason it stopped (`snd`, `noevents`, `noaudio`, empty on failure), the marker records it, and `CacheMatches` only trusts `snd` while the sound mod exists — `noevents`/`noaudio` stay valid because they describe the fantome, not a file that pruning can remove.
+
+### Probes
+
+`tests/bugs/run-all.ps1` now runs 9 probes: `probes: 9 passed, 0 failed`.

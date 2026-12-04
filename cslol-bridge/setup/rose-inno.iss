@@ -110,6 +110,50 @@ begin
 end;
 
 
+{ Inno silently drops an unquoted /DIR value and installs into the default folder, so
+  compare what the command line asked for with what we actually used. }
+function RequestedDir(): String;
+var
+  I: Integer;
+  S: String;
+begin
+  Result := '';
+  for I := 1 to ParamCount do
+  begin
+    S := ParamStr(I);
+    if CompareText(Copy(S, 1, 5), '/DIR=') = 0 then
+      Result := RemoveQuotes(Copy(S, 6, Length(S)));
+  end;
+end;
+
+function SameDir(const A, B: String): Boolean;
+var
+  X, Y: String;
+begin
+  X := A;
+  Y := B;
+  if (Length(X) > 0) and (X[Length(X)] = '\') then Delete(X, Length(X), 1);
+  if (Length(Y) > 0) and (Y[Length(Y)] = '\') then Delete(Y, Length(Y), 1);
+  Result := CompareText(X, Y) = 0;
+end;
+
+procedure CheckRequestedDir();
+var
+  Want, Actual: String;
+begin
+  Want := RequestedDir();
+  if Want = '' then
+    Exit;
+  Actual := ExpandConstant('{app}');
+  if SameDir(Want, Actual) then
+    Exit;
+  Log('requested /DIR=' + Want + ' but installing into ' + Actual +
+      ' - quote the /DIR value; Inno drops an unquoted path');
+  if not WizardSilent then
+    SuppressibleMsgBox('安装程序没有收到你指定的安装目录（' + Want + '），将安装到默认的 ' + Actual + #13#10 + #13#10 +
+      '原因：/DIR 的值必须带引号，例如 /DIR="D:\Games\Rose"', mbInformation, MB_OK, IDOK);
+end;
+
 { Record the paths the injector resolves, for support. The probe exits 3 when the
   client is not installed yet, which must never fail the installation, so it runs
   from code instead of a [Run] entry. Its output goes to
@@ -135,5 +179,6 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+    CheckRequestedDir();
     ProbePaths();
 end;

@@ -22,7 +22,7 @@
 
 1. **Given** 皮肤 mod 内含 `assets/sounds/.../skins/base/<champion>_base_sfx_events.bnk`，**When** 进入对局，**Then** 音效包必须落在与该 events 包**同一目录**（`skins/base/`），文件名对该目录合法，且能听到声音。
 2. **Given** 游戏本身为该皮肤提供了 `<champion>_skinNN_sfx_audio.bnk`，**When** 打该皮肤，**Then** 使用该皮肤自己的音频包，而不是默认音频包。
-3. **Given** 游戏未为该皮肤提供音频包，**When** 打该皮肤，**Then** 回落到默认音频包并在日志中明确写出"borrowed the base bank"，不允许静音。
+3. **Given** 游戏未为该皮肤提供音频包，**When** 打该皮肤，**Then** 回落到默认音频包并在日志中明确写出"borrowing the base bank"，不允许静音。
 4. **Given** 同一皮肤第二次进入对局，**When** 注入，**Then** 复用音效缓存，不重复解包游戏 wad（不再出现 10–15 秒延迟）。
 
 ---
@@ -106,7 +106,7 @@
 ## Success Criteria *(mandatory)*
 
 - **SC-001**: 带专属音效的皮肤，对局内音效 100% 有声（抽测 5 个英雄 × 2 款皮肤）。
-- **SC-002**: 无专属音效的皮肤回落到默认音效，日志出现 `borrowed the base bank`。
+- **SC-002**: 无专属音效的皮肤回落到默认音效，日志出现 `borrowing the base bank`。
 - **SC-003**: 同一皮肤第二次对局，从 `push` 到 `injected` ≤ 1 秒（缓存命中）。
 - **SC-004**: 三种安装布局下 `--probe` 全部 `exit 0`；静态检查 0 命中。
 - **SC-005**: 干净环境安装 → 首次选人，客户端日志出现 `[RoseSkinBridge] ready`。

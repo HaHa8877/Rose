@@ -1,4 +1,4 @@
-﻿<#
+<#
 Run every probe (002 regressions plus the 003 sound, layout and timing ones).
 Exit 1 when any probe fails.
 #>
@@ -12,7 +12,8 @@ $probes = @(
     'probe-sound-cache.ps1',
     'probe-sound-matrix.ps1',
     'probe-layouts.ps1',
-    'probe-inject-timing.ps1'
+    'probe-inject-timing.ps1',
+    'probe-failure-logs.ps1'
 )
 $pass = 0; $fail = 0
 foreach ($p in $probes) {

@@ -66,7 +66,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\check-hardcoded-paths.
 
 ```powershell
 $p = 'D:\cslol\_pack\Rose换肤版-1.5.10-setup.exe'
-Start-Process -FilePath $p -ArgumentList @('/VERYSILENT','/CURRENTUSER','/DIR=C:\Users\Public\rose-003') -Wait
+$a = @('/VERYSILENT','/CURRENTUSER','/DIR="C:\Users\Public\rose-003"')   # 值必须带引号，否则 Inno 静默回退到 {autopf}\Rose
+Start-Process -FilePath $p -ArgumentList $a -Wait
 Test-Path 'C:\Users\Public\rose-003\_internal\Pengu Loader\plugins\rose-skin-bridge\index.js'
 Get-Content "$env:LOCALAPPDATA\Rose\logs\install-probe.txt" -ErrorAction SilentlyContinue
 ```

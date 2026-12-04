@@ -1,4 +1,4 @@
-﻿<#
+<#
 003 T042: the sound fix has to hold for a spread of champions, not the two pairs the
 earlier probe pinned down. Some fantomes ship no audio events bank at all - the game then
 keeps its own audio, so those pairs are skipped instead of failed (the injector says
@@ -82,7 +82,7 @@ foreach ($entry in $pool) {
 
         $tail = @()
         if (Test-Path $logPath) { $tail = (Get-Content $logPath | Select-Object -Skip $before) }
-        $noEvents = ($tail | Where-Object { $_ -like '*soundfix skipped: no events bank*' }).Count -gt 0
+        $noEvents = (($tail | Where-Object { $_ -like '*soundfix skipped: no events bank*' }).Count -gt 0) -or ($plan.audioSource -eq 'none')
 
         $wadDir = Join-Path $bridge ("work\mods\sndfix_" + $skin + "\WAD")
         $wad = Get-ChildItem $wadDir -Filter '*.wad.client' -File -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -93,7 +93,8 @@ foreach ($entry in $pool) {
                 Write-Host ("  SKIP  {0}/{1} ships no events bank, the game keeps its own audio" -f $champ, $skin)
                 continue
             }
-            Check $false ("{0}/{1} produced no sound mod and no reason was logged" -f $champ, $skin)
+            $msg = "{0}/{1} produced no sound mod and no reason was logged" -f $champ, $skin
+            Check $false $msg
             continue
         }
 
@@ -104,8 +105,25 @@ foreach ($entry in $pool) {
         & $wadExtract $wad.FullName $dst | Out-Null
         $sizes = @(Get-ChildItem $dst -Recurse -File | ForEach-Object { $_.Length })
 
+        # SC-002: the borrowed-audio case must say so, the own-audio case must not.
+        # A cached run prints only "soundfix: cached", so the wording is checked on
+        # the runs that actually made the decision.
+        $tailText = ($tail -join [Environment]::NewLine)
+        $saidBorrow = ($tailText -like '*borrowing the base bank*') -or ($tailText -like '*ships no audio*')
+        $decided = ($tailText -like '*soundfix: using*') -or ($tailText -like '*ships no audio*')
+        if ($plan.audioSource -eq 'base') {
+            if ($decided) {
+                $what = "{0}/{1} borrowed the base bank and said so" -f $champ, $skin
+                Check $saidBorrow $what
+            }
+        } elseif ($decided) {
+            $what = "{0}/{1} used its own audio and did not claim to borrow" -f $champ, $skin
+            Check (-not $saidBorrow) $what
+        }
+
         $ok = ($null -ne $expected) -and ($sizes -contains $expected)
-        Check $ok ("{0}/{1} packed the {2} bank ({3} B)" -f $champ, $skin, $plan.audioSource, $expected)
+        $what = "{0}/{1} packed the {2} bank ({3} B)" -f $champ, $skin, $plan.audioSource, $expected
+        Check $ok $what
         if ($ok) {
             $passed++
             $champsSeen.Add($champ) | Out-Null

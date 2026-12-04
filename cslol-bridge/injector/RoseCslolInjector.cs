@@ -616,14 +616,20 @@ static class Injector
         if (CacheMatches(marker, cached, skinId)) {
             // Say why a skin has no audio fix, and pick the fix up if the answer changed.
             try {
-                if (File.ReadAllText(marker).Trim() == "nosnd") {
+                string state = File.ReadAllText(marker).Trim();
+                if (state != "snd") {
                     string modDirCached = Path.Combine(Work, "mods", "rose_" + skinId);
                     if (Directory.Exists(modDirCached)) {
-                        ApplySoundFix(modDirCached, championId, skinId);
-                        if (!CacheMatches(marker, cached, skinId)) {
+                        string got = ApplySoundFix(modDirCached, championId, skinId);
+                        if (got == "snd") {
                             Log("overlay cache stale champ={0} skin={1}: audio appeared, rebuilding", championId, skinId);
-                        } else { Log("overlay cache hit champ={0} skin={1}", championId, skinId); return cached; }
-                    } else { Log("overlay cache hit champ={0} skin={1}", championId, skinId); return cached; }
+                        } else {
+                            // Record why there is no audio so the next run does not redo this work.
+                            File.WriteAllText(marker, string.IsNullOrEmpty(got) ? "nosnd" : got);
+                            Log("overlay cache hit champ={0} skin={1}", championId, skinId);
+                            return cached;
+                        }
+                    } else { Log("overlay cache stale champ={0} skin={1}: the skin mod was pruned, rebuilding", championId, skinId); }
                 } else { Log("overlay cache hit champ={0} skin={1}", championId, skinId); return cached; }
             } catch { Log("overlay cache hit champ={0} skin={1}", championId, skinId); return cached; }
         }
@@ -656,7 +662,7 @@ static class Injector
                 // The audio wad is cached per (champion, skin) and keyed on the mod wad
                 // length, so this is cheap, and it also repairs mods extracted by an older
                 // build whose sound fix wrote banks to the wrong path.
-                ApplySoundFix(modDir, championId, skinId);
+                string soundState = ApplySoundFix(modDir, championId, skinId);
 
                 string game = FindGameDir();
                 if (game == null) { Log("game dir not found (check leaguepath in %LOCALAPPDATA%\\Rose\\config.ini)"); return null; }
@@ -672,11 +678,11 @@ static class Injector
                     "mkoverlay mods \"{0}\" --game:\"{1}\" --mods:{2} --noTFT --ignoreConflict",
                     cached, game, modList), Work, 300);
                 if (rc != 0 || !Directory.Exists(Path.Combine(cached, "DATA", "FINAL", "Champions"))) {
-                    Log("mkoverlay failed (exit={0}) for mods {1}: the mt! lines above name the tool error; it needs mods {2} and game {3}",
+                    LogBuildFailureOnce(skinId, rc, "mkoverlay failed (exit={0}) for mods {1}: the mt! lines above name the tool error; it needs mods {2} and game {3}",
                         rc, modList, Work, game);
                     return null;
                 }
-                File.WriteAllText(marker, Directory.Exists(SoundModDir(skinId)) ? "snd" : "nosnd");
+                File.WriteAllText(marker, string.IsNullOrEmpty(soundState) ? "nosnd" : soundState);
 
                 // Rose still reads injection\overlay in a few places; point that path at
                 // the freshly built overlay instead of copying 100+ MB every build.
@@ -885,11 +891,11 @@ static class Injector
     // skins/skinNN/ slot), and additionally pair it with the events bank the mod
     // actually ships (usually skins/base/<champ>_base_sfx_events.bnk) so whichever slot
     // the mod registered finds audio next to it.
-    static void ApplySoundFix(string modDir, int championId, int skinId)
+    static string ApplySoundFix(string modDir, int championId, int skinId)
     {
         try {
             string wadDir = Path.Combine(modDir, "WAD");
-            if (!Directory.Exists(wadDir)) return;
+            if (!Directory.Exists(wadDir)) return "";
             string champWad = null;
             foreach (string w in Directory.GetFiles(wadDir, "*.wad.client")) {
                 // Loading-name extras put Global.<locale>.wad.client next to the champion
@@ -900,13 +906,13 @@ static class Injector
                 champWad = w;
                 break;
             }
-            if (champWad == null) return;
+            if (champWad == null) return "";
 
             string champ = Path.GetFileName(champWad);
             champ = champ.Substring(0, champ.Length - ".wad.client".Length);
             string low = champ.ToLowerInvariant();
             int num = skinId % 1000;
-            if (num <= 0) return;
+            if (num <= 0) return "";
 
             string sndDir = Path.Combine(Work, "sndfix-cache", championId.ToString());
             Directory.CreateDirectory(sndDir);
@@ -926,24 +932,24 @@ static class Injector
                 if (fresh) {
                     WriteSoundMod(champ, skinId, cachedWad);
                     LogSoundOnce(skinId, "soundfix: cached {0}/{1}", championId, skinId);
-                    return;
+                    return "snd";
                 }
             }
 
             var plan = ResolveSoundPlan(championId, skinId, champWad);
             if (plan == null) {
                 LogSoundOnce(skinId, "soundfix skipped: no events bank in {0}", Path.GetFileName(champWad));
-                return;
+                return "noevents";
             }
 
             var index = EnsureChampionBanks(champ);
-            if (index == null) { LogSoundOnce(skinId, "soundfix: no audio bank for {0}", low); return; }
+            if (index == null) { LogSoundOnce(skinId, "soundfix: no audio bank for {0}", low); return "noaudio"; }
 
             string source;
             string sourceRel = ResolveAudioSource(index, low, num, out source);
             if (sourceRel == null) {
                 LogSoundOnce(skinId, "soundfix: no audio bank for {0} skin {1}", low, num);
-                return;
+                return "noaudio";
             }
             plan.AudioSource = source;
             plan.AudioSrcRelPath = sourceRel;
@@ -973,7 +979,7 @@ static class Injector
             int mk = RunTool(WadMake, "\"" + stage + "\" \"" + tmpWad + "\"", stage);
             if (mk != 0) {
                 LogSoundFailureOnce(skinId, "soundfix failed: wad-make exited {0} while packing {1}: check that wad-make.exe is present and the stage folder is readable", mk, Path.GetFileName(tmpWad));
-                return;
+                return "";
             }
             WriteSoundMod(champ, skinId, tmpWad);
             try { File.Delete(tmpWad); } catch { }
@@ -995,7 +1001,8 @@ static class Injector
                 LogSoundOnce(skinId, "soundfix: skin {0} ships no audio, borrowing the base bank ({1})", num, Path.GetFileName(sourceRel));
             else
                 LogSoundOnce(skinId, "soundfix: using {0} at {1}", Path.GetFileName(sourceRel), plan.TargetRelPaths[0]);
-        } catch (Exception ex) { LogSoundFailureOnce(skinId, "soundfix failed: {0}", ex.Message); }
+            return "snd";
+        } catch (Exception ex) { LogSoundFailureOnce(skinId, "soundfix failed: {0}", ex.Message); return ""; }
     }
 
     // Audio is merged by a separate mod that can arrive after the first build, so a
@@ -1006,7 +1013,10 @@ static class Injector
         string state = "";
         try { state = File.ReadAllText(marker).Trim(); } catch { return false; }
         bool wantSnd = Directory.Exists(SoundModDir(skinId));
-        if (state == "snd" || state == "nosnd") return state == (wantSnd ? "snd" : "nosnd");
+        if (state == "snd") return wantSnd;
+        // A fantome without events banks, or a champion with no bank for this number, is a
+        // fact about the skin: pruning the mod folders does not invalidate it.
+        if (state == "noevents" || state == "noaudio") return true;
         return wantSnd;
     }
     static string SoundModName(int skinId) { return "sndfix_" + skinId; }
@@ -1037,6 +1047,18 @@ static class Injector
         LogSoundOnce("s" + skinId, fmt, args);
     }
     
+    // A failing build retries on every push; one line per (skin, exit code) is enough
+    // to say what broke without flooding the log (FR-012).
+    static readonly HashSet<string> _loggedBuildFailure = new HashSet<string>();
+    static void LogBuildFailureOnce(int skinId, int rc, string fmt, params object[] args)
+    {
+        string key = "b" + skinId + "|" + rc;
+        lock (_loggedBuildFailure) {
+            if (!_loggedBuildFailure.Add(key)) return;
+        }
+        Log(fmt, args);
+    }
+
     static void LogSoundFailureOnce(int skinId, string fmt, params object[] args)
     {
         LogSoundOnce("f" + skinId, fmt, args);
