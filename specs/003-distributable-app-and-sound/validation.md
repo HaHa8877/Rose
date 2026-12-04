@@ -73,3 +73,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File cslol-bridge\setup\build-inn
 | T049 | FR-012 | `mkoverlay` 成功不再打裸 `exit=` 行、失败只打一条 `mkoverlay failed (exit=…): … needs mods … and game …`；`overlay not produced` 已删；音效失败改用独立去重键 `LogSoundFailureOnce`，成功行不会吞掉失败行。`--test 266 266033` 复跑：仅一条 `loading name: mkoverlay failed (exit=1) …` + `overlay ok`。 |
 
 `run-all.ps1`：8 passed / 0 failed。安装包 `Rose换肤版-1.5.10-setup.exe` 55,636,690 B，装/卸回归 `left=False`、`historic.json` 保留；release 资产替换为 id `832465333`（HEAD 200，`Content-Length: 55636690`）。
+## Phase 10 收敛（T050 / T051）验证
+
+| 任务 | 需求 | 证据 | 状态 |
+|---|---|---|---|
+| T050 文档刷新 | FR-010 / US3 | `cslol-bridge/docs/使用与更新手册.md` 整篇重写为 cslol 布局（八节：安装 / 日常 / 六个开关 / 五种更新场景 / 排障 / 文件清单 / 合法性），删除 `build-package.ps1`、`Installer.cs`、76.4 MB 旧安装器、`/S` 参数；`cslol-bridge/README.md` 的「怎么绕」四条、目录表、运行链路图改为 `CslolOverlayManager` 直接起 `RoseCslol.exe`，音效示例改为 `work\mods\sndfix_<skin>\WAD\<Champion>.wad.client` | PASS |
+| T051 安装期留证 | FR-005 / SC-002 | `rose-inno.iss` 的 `ProbePaths()` 改为 `{cmd} /c ""<exe>" --probe > "<log>" 2>&1"`，先 `ForceDirectories('{localappdata}\Rose\logs')`；实测静默安装后 `install-probe.txt` 408 B / 7 行（`game=D:\wegameapps\英雄联盟\Game`、`lockfile=...\LeagueClient\lockfile`），安装 `exit=0`、1,144 文件；卸载 `exit=0`、目录消失、`historic.json` 与 probe 文件保留 | PASS |
+
+打包：`Rose换肤版-1.5.10-setup.exe` 55,636,793 B（2026-12-04 22:21）。
