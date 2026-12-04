@@ -7,6 +7,7 @@ rather than duplicated, and finally that uninstalling removes the program while 
 player's %LOCALAPPDATA%\Rose\skins untouched.
 #>
 param(
+    [string]$Root,
     [string]$Setup = 'D:\cslol\_pack\Rose换肤版-1.5.10-setup.exe',
     [string]$OutDir = (Join-Path $PSScriptRoot 'out')
 )

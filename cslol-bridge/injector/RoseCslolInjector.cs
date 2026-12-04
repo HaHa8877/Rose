@@ -43,6 +43,9 @@ static class Injector
 
     static readonly List<KeyValuePair<string, int[]>> Queue = new List<KeyValuePair<string, int[]>>();
     static string LastInjected = null;
+    // The pick the player wants right now; a build that finishes after a newer pick
+    // arrived is stale and must not reach the game (that used to flash the old skin).
+    static string WantedKey = null;
     static string LastPushed = null;
     // The client re-pushes the same pick every couple of seconds while the player is in
     // champ select, so a repeated complaint is collapsed to one line per revision.
@@ -400,6 +403,7 @@ static class Injector
             Log("push: champ={0} skin={1}", champ, skin);
             LastPushed = key;
         }
+        WantedKey = key;
         if (key == LastInjected) return "already";
         lock (QueueLock) {
             Queue.Add(new KeyValuePair<string, int[]>(key, new[] { champ, skin }));
@@ -455,6 +459,13 @@ static class Injector
                     string ov = BuildOverlay(champ, skin);
                     if (ov == null) continue;
                     sw.Stop();
+                    string newer = WantedKey;
+                    if (newer != null && newer != key) {
+                        // Building takes tens of seconds; the player often picks again meanwhile.
+                        // The overlay stays cached, so the next job is instant.
+                        Log("dropped stale build {0}: {1} is waiting", key, newer);
+                        continue;
+                    }
                     if (key == LastInjected) continue;
                     if (_gameLive) {
                         // The game is already reading wads through the hook, and killing
@@ -668,6 +679,10 @@ static class Injector
                 if (game == null) { Log("game dir not found (check leaguepath in %LOCALAPPDATA%\\Rose\\config.ini)"); return null; }
                 if (!File.Exists(ModTools)) { Log("mkoverlay skipped: missing tool {0}", ModTools); return null; }
 
+                if (WantedKey != null && WantedKey != championId + "/" + skinId) {
+                    Log("build cancelled for {0}/{1}: a newer pick is waiting", championId, skinId);
+                    return null;
+                }
                 if (Directory.Exists(cached)) Directory.Delete(cached, true);
                 Directory.CreateDirectory(Path.GetDirectoryName(cached));
                 // The audio banks live in a second mod folder named after the champion
@@ -1318,6 +1333,12 @@ static class Injector
         string game = FindGameDir();
         if (game == null) { Log("game dir not found"); return 0; }        string cfg = Path.Combine(ToolsDir, "overlay.config");
         if (!File.Exists(cfg)) File.WriteAllText(cfg, "{}");
+        if (_gameLive) {
+            // Killing the running runoverlay would drop the hook the game is reading through,
+            // so an in-match pick is served by swapping the live overlay instead.
+            Log("injector not restarted: the game is already hooked");
+            return 0;
+        }
         KillStrays();
         var psi = new ProcessStartInfo(ModTools, string.Format("runoverlay \"{0}\" \"{1}\" --game:\"{2}\" --opts:configless", overlay, cfg, game));
         psi.WorkingDirectory = ToolsDir;
@@ -1414,6 +1435,12 @@ static class Injector
             int num = s % 1000;
             string source;
             string rel = ResolveAudioSource(index, champ.ToLowerInvariant(), num, out source);
+            // A skin whose fantome carries no events bank never gets a sound mod, and that
+            // verdict is recorded on its overlay marker: report it instead of promising audio.
+            try {
+                string mk = Path.Combine(CacheDir(c, s, ""), ".ok");
+                if (File.Exists(mk) && File.ReadAllText(mk).Trim() == "noevents") { source = "none"; rel = null; }
+            } catch { }
             var plan = new SoundBankPlan { Champion = champ, ChampionId = c, SkinId = s, AudioSource = source, AudioSrcRelPath = rel };
             var utf8 = new UTF8Encoding(false);
             using (var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8)) {

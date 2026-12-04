@@ -107,3 +107,19 @@ The matrix probe exposed a real defect: an overlay cached as `nosnd` before audi
 ### Probes
 
 `tests/bugs/run-all.ps1` now runs 10 probes: `probes: 10 passed, 0 failed`.
+## Stale build fix (2026-12-05, from a live match log)
+
+The injector used to finish the overlay it had already started even when a newer pick
+arrived, so a 36 s build could reach the game with the previous skin and then rebuild
+another 31 s for the correct one.
+
+- `WantedKey` records the newest request; `BuildBaseOverlay` cancels before `mkoverlay`
+  (`build cancelled for 35/35064: a newer pick is waiting`) and the worker drops a
+  finished-but-stale overlay (`dropped stale build ...`).
+- `StartInjector` no longer kills `mod-tools` while the game is hooked
+  (`injector not restarted: the game is already hooked`), so a mid-game pick no longer
+  yanks the running hook.
+- Witness: two pushes 2 s apart on champion 103 → one build, `injected champ=103 skin=103008 in 4927 ms`.
+- `--test-sound` now reports `audioSource: "none"` for a skin whose overlay marker says
+  `noevents`, so the matrix probe no longer reads a cache hit as a silent skin.
+- `tests/bugs/run-all.ps1` → `probes: 10 passed, 0 failed`.
