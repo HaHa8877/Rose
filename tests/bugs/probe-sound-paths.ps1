@@ -57,8 +57,10 @@ if (Test-Path $sndfix) {
     $entries = Get-WadEntries $sndfix 'own'
     $audio = $entries | Where-Object { $_ -like '*_sfx_audio.bnk' }
     $num = $SkinWithOwnAudio % 1000
-    $original = $audio | Where-Object { $_ -like ("*/skins/skin" + $num + "/*") }
-    Check ($null -ne $original) ("audio kept at the game's own path (skins/skin$num)")
+    # 004: only the base slot is written; the skin's own bank already lives in the game
+    # wad untouched, so rewriting it would be wasted bytes.
+    $base = $audio | Where-Object { $_ -like "*/skins/base/*_base_sfx_audio.bnk" }
+    Check ($null -ne $base) 'the base audio slot is the one that gets the skin bank'
 
     # Every audio entry must live under a skins/<slot>/ directory, never a made-up one.
     $bad = $audio | Where-Object { $_ -notmatch '/skins/(base|skin[0-9]+)/' }
@@ -68,28 +70,26 @@ if (Test-Path $sndfix) {
 $indexFile = Join-Path $bridge 'work\game\aatrox\index.json'
 Check (Test-Path $indexFile) "champion bank index.json exists (paths are not flattened)"
 
-# --- case 2: skin without audio borrows base, stays audible ----------------------
+# --- case 2: a skin with no audio of its own must be left completely alone --------
+# 004: copying the base bank onto its own slot changes nothing (the bytes already are
+# the base bank), so the correct behaviour is to build no sound mod at all and say so.
+$logPath = Join-Path $bridge 'injector.log'
+$before = 0
+if (Test-Path $logPath) { $before = (Get-Content $logPath).Count }
 & $exe --test $ChampWithoutAudio $SkinWithoutAudio | Out-Null
-$sndfix2 = Get-SoundWad $SkinWithoutAudio
-Check (Test-Path $sndfix2) "sound wad built for $SkinWithoutAudio"
+$tail = @()
+if (Test-Path $logPath) { $tail = @(Get-Content $logPath | Select-Object -Skip $before) }
 
-if (Test-Path $sndfix2) {
-    # The borrowed bank keeps the base slot's path hash; wad-make does not always carry a
-    # path list, so the entry can come back under its hashed name. Compare sizes instead.
-    $index = Get-Content (Join-Path $bridge 'work\game\akali\index.json') -Raw | ConvertFrom-Json
-    $baseRel = 'assets/sounds/wwise2016/sfx/characters/akali/skins/base/akali_base_sfx_audio.bnk'
-    $expected = $null
-    foreach ($p in $index.files.PSObject.Properties) {
-        if ($p.Name -like '*akali_base_sfx_audio.bnk') { $expected = [int64]$p.Value }
-    }
-    $dst = Join-Path $env:TEMP 'probe-wad-borrow'
-    if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path $dst | Out-Null
-    & $wadExtract $sndfix2 $dst | Out-Null
-    $files = Get-ChildItem $dst -Recurse -File
-    Check ($files.Count -eq 1) "borrowed wad carries exactly one bank"
-    Check ($null -ne $expected -and $files[0].Length -eq $expected) "borrowed base audio present (size matches the base slot)"
-}
+$sndfix2 = Get-SoundWad $SkinWithoutAudio
+Check ($null -eq $sndfix2) "no sound mod is built for $SkinWithoutAudio (it ships no bank)"
+
+$said = @($tail | Where-Object { $_ -like "*ships no sfx audio bank, leaving the game's own sound alone*" })
+Check ($said.Count -ge 1) ("the reason is logged, not guessed ({0} line(s))" -f $said.Count)
+
+$marker = Join-Path $bridge ("overlay-cache\{0}\{1}\.ok" -f $ChampWithoutAudio, $SkinWithoutAudio)
+$mtext = ''
+if (Test-Path $marker) { $mtext = Get-Content $marker -Raw }
+Check (($mtext -match '"schema":3') -and ($mtext -match '"pairState":"untouched"') -and ($mtext -match 'NoTargetAudio')) "the marker records the untouched pair (schema 3)"
 
 $report = Join-Path $out 'red-us1-sound-paths.txt'
 if ($failures.Count -gt 0) {

@@ -1,3 +1,0 @@
-﻿FAIL: cold run produced a sound fix decision
-FAIL: rebuild reused the audio wad (soundfix: cached)
-FAIL: cache metadata recorded next to the wad

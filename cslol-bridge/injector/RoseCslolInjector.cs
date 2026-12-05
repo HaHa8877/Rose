@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Threading;
+using RoseCslol;
 
 // Rose cslol injector.
 //
@@ -649,113 +650,74 @@ static class Injector
         } catch (Exception ex) { Log("loading name merge failed: {0}", ex.Message); return false; }
     }
 
-    // A custom skin often ships its own sfx events bank that points at an audio bank the
-    // mod does not contain - the match then runs with every skill silent. The game's own
-    // events bank already knows how to play this champion, so the mod is shipped without
-    // one and the original keeps working.
-    static void StripModEvents(int skinId, string wadPath)
+    // What used to be here (and why it was wrong):
+    //
+    // StripModEvents() dropped the events bank a skin mod ships, on the theory that "the
+    // game's own events bank already knows how to play this champion". It does - but it
+    // knows the *base* media ids, while the audio bank we then wrote into the base slot
+    // holds the *skin's* ids. Measured on Yone 16.23: the events bank asks for 78 ids and
+    // the replaced bank contains 0 of them, so every skill went silent while the skin
+    // itself rendered fine. The mod's own events bank is the other half of the pair, not
+    // damage to repair. See specs/004-sound-pairing/research.md (R1, R2).
+    //
+    // Mods extracted by an older build have already lost that bank, so they are re-read
+    // from the fantome instead of being patched in place: the wad itself must never be
+    // rewritten again (research R6 - a wad-extract/wad-make round trip re-hashes entries
+    // whose path is not in hashes.game.txt, which silently loses them).
+    static bool ModWasStripped(int skinId)
     {
         try {
-            string stage = Path.Combine(Work, "strip_" + skinId);
-            if (Directory.Exists(stage)) Directory.Delete(stage, true);
-            if (RunTool(WadExtract, string.Format("\"{0}\" \"{1}\"", wadPath, stage), Work, 180) != 0) {
-                if (Directory.Exists(stage)) Directory.Delete(stage, true);
-                return;
-            }
-            string[] events = Directory.GetFiles(stage, "*_sfx_events.bnk", SearchOption.AllDirectories);
-            if (events.Length == 0) {
-                Directory.Delete(stage, true);
-                return;
-            }
-            // Remember where the events bank lived before dropping it: the audio bank has to
-            // land in that exact folder, and the mod wad no longer carries the evidence.
-            try {
-                string first = events[0];
-                string rel = first.Substring(stage.Length).TrimStart('\\', '/');
-                rel = ChampionBankIndex.Normalize(rel);
-                int cut = rel.LastIndexOf('/');
-                if (cut > 0) File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(wadPath)), "rose-events.txt"), rel.Substring(0, cut));
-            } catch { }
-            foreach (string f in events) File.Delete(f);
-            string tmp = wadPath + ".tmp";
-            int rc = RunTool(WadMake, string.Format("\"{0}\" \"{1}\"", stage, tmp), Work, 180);
-            Directory.Delete(stage, true);
-            if (rc != 0 || !File.Exists(tmp)) {
-                if (File.Exists(tmp)) File.Delete(tmp);
-                LogSoundOnce(skinId, "soundfix: could not drop the mod's events bank for skin {0}: the match may stay silent", skinId);
-                return;
-            }
-            File.Copy(tmp, wadPath, true);
-            File.Delete(tmp);
-            LogSoundOnce(skinId, "soundfix: dropped the mod's own sfx events bank for skin {0} ({1} file(s)) so the game's own events play", skinId, events.Length);
-        } catch (Exception ex) {
-            Log("soundfix: strip events failed for skin {0}: {1}", skinId, ex.Message);
-        }
-    }
-
-    // Older builds stripped the mod's events bank without remembering where it lived, which
-    // leaves the audio bank without a destination and the match silent. The fantome still
-    // knows the folder, so it is re-read once and cached beside the mod.
-    static void RecoverEventsDir(int skinId, string fantome)
-    {
-        try {
-            string note = Path.Combine(Work, "mods", "rose_" + skinId, "rose-events.txt");
-            if (File.Exists(note)) return;
-            using (var zip = ZipFile.OpenRead(fantome)) {
-                foreach (var e in zip.Entries) {
-                    string rel = e.FullName.Replace('\\', '/');
-                    int cut = rel.LastIndexOf('/');
-                    if (cut <= 0) continue;
-                    if (!rel.EndsWith("_sfx_events.bnk", StringComparison.OrdinalIgnoreCase)) continue;
-                    Directory.CreateDirectory(Path.GetDirectoryName(note));
-                    File.WriteAllText(note, rel.Substring(0, cut));
-                    LogSoundOnce(skinId, "soundfix: recovered the events folder for skin {0} from the fantome ({1})", skinId, rel.Substring(0, cut));
-                    return;
-                }
-            }
-        } catch (Exception ex) {
-            Log("soundfix: recover events folder failed for skin {0}: {1}", skinId, ex.Message);
-        }
+            return File.Exists(Path.Combine(Work, "mods", "rose_" + skinId, "rose-events.txt"));
+        } catch { return false; }
     }
 
     static string BuildBaseOverlay(int championId, int skinId, string fantome)
     {
         string cached = CacheDir(championId, skinId, "");
         string marker = Path.Combine(cached, ".ok");
-        // A cache entry built before the sound mod existed would keep the game silent,
-        // so the marker records whether audio was part of that build.
-        if (CacheMatches(marker, cached, skinId)) {
-            // Say why a skin has no audio fix, and pick the fix up if the answer changed.
+        // A patch replaces DATA/FINAL/Champions/<champ>.wad.client, and every cached
+        // overlay was built from the previous one; its banks no longer match what the game
+        // will load, so an overlay keyed to the old file must be rebuilt.
+        string gkey = SoundMarker.GameWadKey(GameWadPath(championId));
+        if (CacheMatches(marker, cached, skinId, gkey)) {
+            string state, reason, markerGame;
+            SoundMarker.TryRead(marker, out state, out reason, out markerGame);
+            // A skin with an incomplete pair is not a dead end: the mod may since have been
+            // re-extracted or the game patched, so the verdict is re-checked instead of
+            // being trusted forever (spec 004, R8).
             try {
-                string state = File.ReadAllText(marker).Trim();
-                if (state != "snd") {
-                    string modDirCached = Path.Combine(Work, "mods", "rose_" + skinId);
-                    if (Directory.Exists(modDirCached)) {
-                        string got = ApplySoundFix(modDirCached, championId, skinId);
-                        if (got == "snd") {
-                            // The overlay on disk was built without the audio wad, so it has to
-                            // go: dropping the marker is what actually forces the rebuild.
-                            File.Delete(marker);
-                            Log("overlay cache stale champ={0} skin={1}: audio appeared, rebuilding", championId, skinId);
-                        } else {
-                            // Record why there is no audio so the next run does not redo this work.
-                            File.WriteAllText(marker, string.IsNullOrEmpty(got) ? "nosnd" : got);
-                            Log("overlay cache hit champ={0} skin={1}", championId, skinId);
-                            return cached;
-                        }
-                    } else {
+                string modDirCached = Path.Combine(Work, "mods", "rose_" + skinId);
+                if (state != "ok" && state != "same" && Directory.Exists(modDirCached)) {
+                    SoundPair again;
+                    string got = ApplySoundFix(modDirCached, championId, skinId, out again);
+                    if (got == "ok" || (got == "same" && state != "same")) {
+                        // The overlay on disk was built without the audio wad, so it has to
+                        // go: dropping the marker is what actually forces the rebuild.
                         File.Delete(marker);
-                        Log("overlay cache stale champ={0} skin={1}: the skin mod was pruned, rebuilding", championId, skinId);
+                        Log("overlay cache stale champ={0} skin={1}: the sound pair is complete now, rebuilding", championId, skinId);
+                    } else {
+                        File.WriteAllText(marker, SoundMarker.Serialize(got, again.Reason, again.EventsSha, again.AudioSha, gkey));
+                        Log("overlay cache hit champ={0} skin={1} (sound {2}: {3})", championId, skinId, got, again.Reason);
+                        return cached;
                     }
+                } else if (!Directory.Exists(modDirCached)) {
+                    File.Delete(marker);
+                    Log("overlay cache stale champ={0} skin={1}: the skin mod was pruned, rebuilding", championId, skinId);
                 } else { Log("overlay cache hit champ={0} skin={1}", championId, skinId); return cached; }
-            } catch { Log("overlay cache hit champ={0} skin={1}", championId, skinId); return cached; }
+            } catch (Exception ex) { Log("overlay cache check failed: {0}", ex.Message); return cached; }
         }
         lock (BuildLock) {
-            if (CacheMatches(marker, cached, skinId)) return cached;
+            if (CacheMatches(marker, cached, skinId, gkey)) return cached;
             try {
                 string modName = "rose_" + skinId;
                 string modDir = Path.Combine(Work, "mods", modName);
                 string modMarker = Path.Combine(modDir, ".ok");
+                // A mod extracted by a build that stripped its events bank is re-read from
+                // the fantome: the pair cannot be restored by editing the wad (research R6).
+                if (Directory.Exists(modDir) && ModWasStripped(skinId)) {
+                    Log("soundfix: skin {0} was extracted by a build that dropped its events bank, re-reading the fantome", skinId);
+                    Directory.Delete(modDir, true);
+                }
                 if (!File.Exists(modMarker) || !Directory.Exists(Path.Combine(modDir, "WAD"))) {
                     if (Directory.Exists(modDir)) Directory.Delete(modDir, true);
                     Directory.CreateDirectory(modDir);
@@ -764,10 +726,11 @@ static class Injector
                     Log("extracting {0}.fantome", skinId);
                     ZipFile.ExtractToDirectory(fantome, stage);
                     Directory.CreateDirectory(Path.Combine(modDir, "WAD"));
+                    // The mod wad is copied verbatim, events bank included: it is half of the
+                    // pair and nothing here may rewrite it.
                     foreach (string f in Directory.GetFiles(Path.Combine(stage, "WAD"), "*.wad.client")) {
                         string dst = Path.Combine(modDir, "WAD", Path.GetFileName(f));
                         File.Copy(f, dst, true);
-                        StripModEvents(skinId, dst);
                     }
                     string metaSrc = Path.Combine(stage, "META");
                     if (Directory.Exists(metaSrc)) {
@@ -782,8 +745,8 @@ static class Injector
                 // The audio wad is cached per (champion, skin) and keyed on the mod wad
                 // length, so this is cheap, and it also repairs mods extracted by an older
                 // build whose sound fix wrote banks to the wrong path.
-                RecoverEventsDir(skinId, fantome);
-                string soundState = ApplySoundFix(modDir, championId, skinId);
+                SoundPair sound;
+                string soundState = ApplySoundFix(modDir, championId, skinId, out sound);
 
                 string game = FindGameDir();
                 if (game == null) { Log("game dir not found (check leaguepath in %LOCALAPPDATA%\\Rose\\config.ini)"); return null; }
@@ -797,17 +760,28 @@ static class Injector
                 Directory.CreateDirectory(Path.GetDirectoryName(cached));
                 // The audio banks live in a second mod folder named after the champion
                 // wad, because cslol rejects wads whose name is not an existing game wad.
+                // It is only merged when it actually completes the pair: a sndfix folder
+                // left behind by an incomplete build would silence the skin.
                 string modList = modName;
-                if (Directory.Exists(SoundModDir(skinId))) modList += "/" + SoundModName(skinId);
+                if (soundState == "ok" && Directory.Exists(SoundModDir(skinId))) modList += "/" + SoundModName(skinId);
                 int rc = RunTool(ModTools, string.Format(
                     "mkoverlay mods \"{0}\" --game:\"{1}\" --mods:{2} --noTFT --ignoreConflict",
                     cached, game, modList), Work, 300);
+                if (rc != 0 || !Directory.Exists(Path.Combine(cached, "DATA", "FINAL", "Champions"))) {
+                    // The tool occasionally parses its own sub-command as a wad path
+                    // ("[INF] Process dictionary" / "src = mkoverlay") and exits 1; the same
+                    // arguments succeed on a second try (research R10).
+                    Thread.Sleep(500);
+                    rc = RunTool(ModTools, string.Format(
+                        "mkoverlay mods \"{0}\" --game:\"{1}\" --mods:{2} --noTFT --ignoreConflict",
+                        cached, game, modList), Work, 300);
+                }
                 if (rc != 0 || !Directory.Exists(Path.Combine(cached, "DATA", "FINAL", "Champions"))) {
                     LogBuildFailureOnce(skinId, rc, "mkoverlay failed (exit={0}) for mods {1}: the mt! lines above name the tool error; it needs mods {2} and game {3}",
                         rc, modList, Work, game);
                     return null;
                 }
-                File.WriteAllText(marker, string.IsNullOrEmpty(soundState) ? "nosnd" : soundState);
+                File.WriteAllText(marker, SoundMarker.Serialize(soundState, sound.Reason, sound.EventsSha, sound.AudioSha, gkey));
 
                 // Rose still reads injection\overlay in a few places; point that path at
                 // the freshly built overlay instead of copying 100+ MB every build.
@@ -972,7 +946,15 @@ static class Injector
         string marker = Path.Combine(bankCache, ".done");
         if (File.Exists(marker)) {
             var cached = ChampionBankIndex.Load(champ, bankCache);
-            if (cached != null) return cached;
+            if (cached != null) {
+                // Caches written before the pruning step still hold the whole extraction.
+                string stamp = "";
+                try { stamp = File.ReadAllText(marker).Trim(); } catch { }
+                if (stamp == BankCacheVersion) return cached;
+                PruneNonBanks(champ, bankCache, cached);
+                try { File.WriteAllText(marker, BankCacheVersion); } catch { }
+                return cached;
+            }
         }
         lock (BankLock) {
             if (File.Exists(marker)) {
@@ -997,152 +979,447 @@ static class Injector
             int banks = index.CountBySuffix("_sfx_audio.bnk");
             Log("soundfix: kept {0} sound banks for {1} ({2} files, paths preserved)", banks, champ, index.Count);
             index.Save();
-            File.WriteAllText(marker, "1");
+            PruneNonBanks(champ, bankCache, index);
+            File.WriteAllText(marker, BankCacheVersion);
             return banks > 0 ? index : null;
         }
     }
 
     static readonly object BankLock = new object();
 
-    // Sound fix, rebuilt around real paths.
+    // "2": the cache holds banks only. Version 1 (and anything older) held the whole
+    // champion extraction, which is 400-650 MB per champion - 11.4 GB for 20 champions.
+    const string BankCacheVersion = "2";
+
+    // Only the banks are ever read again (media ids, sizes, sha256). Meshes, textures and
+    // skin data are dead weight once the index exists.
+    static void PruneNonBanks(string champ, string bankCache, ChampionBankIndex index)
+    {
+        long freed = 0;
+        int dropped = 0;
+        try {
+            foreach (string f in Directory.GetFiles(bankCache, "*", SearchOption.AllDirectories)) {
+                if (f.EndsWith(".bnk", StringComparison.OrdinalIgnoreCase)) continue;
+                if (string.Equals(f, index.IndexPath, StringComparison.OrdinalIgnoreCase)) continue;
+                try { long len = new FileInfo(f).Length; File.Delete(f); freed += len; dropped++; } catch { }
+            }
+        } catch (Exception ex) { Log("soundfix: cache prune for {0} stopped ({1})", champ, ex.Message); }
+        if (dropped > 0) Log("soundfix: dropped {0} non-bank file(s) from the {1} cache ({2} MB)", dropped, champ, freed / (1024 * 1024));
+    }
+
+    // Sound fix, rebuilt around the *pair* rather than around file names.
     //
-    // What went wrong before: the champion wad was flattened to a bag of files and the
-    // audio was written under a literal assets/sounds/.../skins/base/ path. The game
-    // asks for a skin's audio by hashing "<...>/skins/skinNN/<champ>_skinNN_sfx_audio.bnk",
-    // so a bank placed under skins/base/ under a different name is unreachable: the skin
-    // shows up silent.
+    // A Wwise events bank refers to its sounds by media id, and only an audio bank that
+    // owns those ids can play them. Skin mods ship a rewritten base events bank for
+    // exactly that reason, so the fix has three honest outcomes (spec 004, data-model §3):
     //
-    // Correct behaviour: keep the bank at the path the game already knows (its own
-    // skins/skinNN/ slot), and additionally pair it with the events bank the mod
-    // actually ships (usually skins/base/<champ>_base_sfx_events.bnk) so whichever slot
-    // the mod registered finds audio next to it.
+    //   ok        - the candidate events bank asks only for ids the target audio bank has;
+    //               write the audio into the base slot (the mod already provides the events)
+    //   same      - the base audio already *is* the target audio; touching it is pointless
+    //   untouched - nothing was written, the skin keeps the game's original sound
+    //
+    // "untouched" is the safe answer, never a half applied one: a mixed pair is what made
+    // skills silent in the first place.
     static string ApplySoundFix(string modDir, int championId, int skinId)
     {
+        SoundPair pair;
+        return ApplySoundFix(modDir, championId, skinId, out pair);
+    }
+
+    static string ApplySoundFix(string modDir, int championId, int skinId, out SoundPair pair)
+    {
+        pair = new SoundPair();
         try {
             string wadDir = Path.Combine(modDir, "WAD");
-            if (!Directory.Exists(wadDir)) return "";
+            if (!Directory.Exists(wadDir)) { pair.Reason = "NoModWad"; return pair.State; }
             string champWad = null;
             foreach (string w in Directory.GetFiles(wadDir, "*.wad.client")) {
                 // Loading-name extras put Global.<locale>.wad.client next to the champion
                 // wad, and GetFiles order is not alphabetical: picking [0] could treat the
                 // text table as the champion (spec R9).
-                if (Path.GetFileName(w).StartsWith("Global.", StringComparison.OrdinalIgnoreCase)) continue;
-                if (Path.GetFileName(w).StartsWith("sndfix.", StringComparison.OrdinalIgnoreCase)) continue;
+                string name = Path.GetFileName(w);
+                if (name.StartsWith("Global.", StringComparison.OrdinalIgnoreCase)) continue;
+                if (name.StartsWith("sndfix.", StringComparison.OrdinalIgnoreCase)) continue;
                 champWad = w;
                 break;
             }
-            if (champWad == null) return "";
+            if (champWad == null) { pair.Reason = "NoModWad"; return pair.State; }
 
             string champ = Path.GetFileName(champWad);
             champ = champ.Substring(0, champ.Length - ".wad.client".Length);
             string low = champ.ToLowerInvariant();
             int num = skinId % 1000;
-            if (num <= 0) return "";
+            if (num <= 0) { pair.Reason = "BaseSkin"; return pair.State; }
 
-            string sndDir = Path.Combine(Work, "sndfix-cache", championId.ToString());
-            Directory.CreateDirectory(sndDir);
-            string cachedWad = Path.Combine(sndDir, skinId + ".wad.client");
-            string metaPath = Path.Combine(sndDir, skinId + ".json");
-            long modLength = new FileInfo(champWad).Length;
             // Older builds dropped sndfix.wad.client straight into the skin mod, which
             // cslol rejects ("Failed to find base wad for: sndfix"): only wads named after
             // an existing game wad may be merged.
             string legacy = Path.Combine(wadDir, "sndfix.wad.client");
             if (File.Exists(legacy)) { try { File.Delete(legacy); } catch { } }
 
-            if (File.Exists(cachedWad) && File.Exists(metaPath)) {
-                string meta = File.ReadAllText(metaPath, Encoding.UTF8);
-                bool fresh = meta.IndexOf("\"schema\":2", StringComparison.OrdinalIgnoreCase) >= 0
-                          && meta.IndexOf("\"modWadLength\":" + modLength, StringComparison.OrdinalIgnoreCase) >= 0;
-                if (fresh) {
-                    WriteSoundMod(champ, skinId, cachedWad);
-                    LogSoundOnce(skinId, "soundfix: cached {0}/{1}", championId, skinId);
-                    return "snd";
-                }
-            }
+            string sndDir = Path.Combine(Work, "sndfix-cache", championId.ToString());
+            Directory.CreateDirectory(sndDir);
+            string cachedWad = Path.Combine(sndDir, skinId + ".wad.client");
+            string metaPath = Path.Combine(sndDir, skinId + ".json");
+            long modLength = new FileInfo(champWad).Length;
 
-            var plan = ResolveSoundPlan(championId, skinId, champWad);
-            if (plan == null) {
-                LogSoundOnce(skinId, "soundfix skipped: no events bank in {0}", Path.GetFileName(champWad));
-                return "noevents";
+            // A verified pair is reusable: only the mod wad and the marker schema matter,
+            // and the game wad is checked by the caller's cache key.
+            if (File.Exists(cachedWad) && File.Exists(metaPath)) {
+                try {
+                    string meta = File.ReadAllText(metaPath, Encoding.UTF8);
+                    bool fresh = meta.IndexOf("\"schema\":" + SoundMarker.Schema, StringComparison.OrdinalIgnoreCase) >= 0
+                              && meta.IndexOf("\"pairState\":\"ok\"", StringComparison.OrdinalIgnoreCase) >= 0
+                              && meta.IndexOf("\"modWadLength\":" + modLength, StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (fresh) {
+                        pair.State = "ok";
+                        pair.Reason = "None";
+                        pair.Source = SoundMarker.Peek(meta, "source") ?? "";
+                        pair.EventsSha = SoundMarker.Peek(meta, "eventsSha") ?? "";
+                        pair.AudioSha = SoundMarker.Peek(meta, "audioSha") ?? "";
+                        pair.EventsRel = SoundMarker.Peek(meta, "eventsRel");
+                        pair.AudioRel = SoundMarker.Peek(meta, "audioRel");
+                        WriteSoundMod(champ, skinId, cachedWad);
+                        LogSoundOnce(skinId, "soundfix: cached {0}/{1}", championId, skinId);
+                        return pair.State;
+                    }
+                } catch { }
             }
 
             var index = EnsureChampionBanks(champ);
-            if (index == null) { LogSoundOnce(skinId, "soundfix: no audio bank for {0}", low); return "noaudio"; }
+            if (index == null) { pair.Reason = "NoGameBanks"; LogSoundOnce(skinId, "soundfix: no game banks for {0}", low); return pair.State; }
 
-            string source;
-            string sourceRel = ResolveAudioSource(index, low, num, out source);
-            if (sourceRel == null) {
-                LogSoundOnce(skinId, "soundfix: no audio bank for {0} skin {1}", low, num);
-                return "noaudio";
+            EvaluatePair(champ, championId, skinId, champWad, index, pair);
+            string baseAudioRel = pair.AudioRel;
+            if (pair.State == "same") {
+                DropSoundMod(skinId);
+                LogSoundOnce(skinId, "soundfix: base audio is already the skin bank for skin {0}", num);
+                return pair.State;
             }
-            plan.AudioSource = source;
-            plan.AudioSrcRelPath = sourceRel;
+            if (pair.State != "ok") {
+                // Half a pair is worse than none: the audio would land next to an events
+                // bank that cannot address it, which is exactly how skills went silent.
+                DropSoundMod(skinId);
+                if (pair.Reason == "MediaMismatch")
+                    LogSoundOnce(skinId, "soundfix: left skin {0} untouched: its events bank asks for {1} media id(s) this audio bank does not have ({2}/{3} matched)",
+                        num, pair.MediaTotal - pair.RefsHit, pair.RefsHit, pair.MediaTotal);
+                else if (pair.Reason == "NoTargetAudio")
+                    LogSoundOnce(skinId, "soundfix: skin {0} ships no sfx audio bank, leaving the game's own sound alone", num);
+                else
+                    LogSoundOnce(skinId, "soundfix: left skin {0} untouched: no events bank to pair with its audio", num);
+                return pair.State;
+            }
+
+            // Only the files the skin mod does not already provide are written, so no two
+            // mods ever claim the same bank (research R3: mkoverlay's conflict order is
+            // undocumented, so the fix must not depend on it).
+            var rels = new List<string>();
+            var srcs = new List<string>();
+            rels.Add(baseAudioRel); srcs.Add(pair.AudioSrcAbs);
+            string baseEventsUsed = null;
+            if (pair.Source == "game-skin") {
+                baseEventsUsed = index.FindExactName(low + "_base_sfx_events.bnk");
+                if (baseEventsUsed == null) {
+                    string dir1 = baseAudioRel.Contains("/") ? baseAudioRel.Substring(0, baseAudioRel.LastIndexOf('/')) : "";
+                    baseEventsUsed = ChampionBankIndex.Normalize(
+                        (dir1.Length > 0 ? dir1 + "/" : "") + low + "_base_sfx_events.bnk");
+                }
+                rels.Add(baseEventsUsed); srcs.Add(pair.EventsAbs);
+            }
 
             string stage = Path.Combine(Work, "sndstage_" + skinId);
             if (Directory.Exists(stage)) Directory.Delete(stage, true);
-            string srcAbs = index.AbsolutePath(sourceRel);
-            // Keep the bank at the slot the game already knows (skins/skinNN/...) and also
-            // next to the events bank the mod registers, under the base name.
-            var targets = new List<string>();
-            if (plan.AudioSource == "skin") targets.Add(ChampionBankIndex.Normalize(sourceRel));
-            foreach (string rel in plan.TargetRelPaths)
-                if (!targets.Contains(rel)) targets.Add(rel);
-            plan.TargetRelPaths.Clear();
-            plan.TargetRelPaths.AddRange(targets);
-            foreach (string rel in plan.TargetRelPaths) {
-                string dst = Path.Combine(stage, rel.Replace('/', '\\'));
+            for (int i = 0; i < rels.Count; i++) {
+                string dst = Path.Combine(stage, rels[i].Replace('/', '\\'));
                 Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                File.Copy(srcAbs, dst, true);
+                File.Copy(srcs[i], dst, true);
             }
 
-            // cslol only accepts a mod wad named after an existing game wad, so the audio
-            // is packed into <Champion>.wad.client inside its own sndfix_<skin> folder and
+            // cslol only accepts a mod wad named after an existing game wad, so the pair is
+            // packed into <Champion>.wad.client inside its own sndfix_<skin> folder and
             // merged alongside the skin mod.
             string tmpWad = Path.Combine(Work, "sndbuild_" + skinId + ".wad.client");
             if (File.Exists(tmpWad)) File.Delete(tmpWad);
             int mk = RunTool(WadMake, "\"" + stage + "\" \"" + tmpWad + "\"", stage);
-            if (mk != 0) {
-                LogSoundFailureOnce(skinId, "soundfix failed: wad-make exited {0} while packing {1}: check that wad-make.exe is present and the stage folder is readable", mk, Path.GetFileName(tmpWad));
-                return "";
-            }
-            WriteSoundMod(champ, skinId, tmpWad);
-            try { File.Delete(tmpWad); } catch { }
             Directory.Delete(stage, true);
+            if (mk != 0 || !File.Exists(tmpWad)) {
+                if (File.Exists(tmpWad)) File.Delete(tmpWad);
+                DropSoundMod(skinId);
+                pair.State = "untouched";
+                pair.Reason = "ToolFailed";
+                LogSoundFailureOnce(skinId, "soundfix failed: wad-make exited {0} while packing {1}: check that wad-make.exe is present and the stage folder is readable", mk, Path.GetFileName(tmpWad));
+                return pair.State;
+            }
 
-            File.WriteAllText(metaPath, "{\"schema\":2,\"champion\":" + championId
-                + ",\"skin\":" + skinId
-                + ",\"eventsRelPath\":\"" + plan.EventsRelPath + "\""
-                + ",\"targetRelPaths\":[\"" + string.Join("\",\"", plan.TargetRelPaths.ToArray()) + "\"]"
-                + ",\"audioSource\":\"" + plan.AudioSource + "\""
-                + ",\"audioSrcRelPath\":\"" + sourceRel + "\""
-                + ",\"audioBytes\":" + new FileInfo(Path.Combine(SoundModDir(skinId), "WAD", champ + ".wad.client")).Length
+            // Re-read the product instead of trusting the staging folder: this is the pair
+            // the game will actually see, with the events bank the overlay will have.
+            string verify = Path.Combine(Work, "verify_" + skinId);
+            if (Directory.Exists(verify)) { try { Directory.Delete(verify, true); } catch { } }
+            SoundPair check = null;
+            if (RunTool(WadExtract, "\"" + tmpWad + "\" \"" + verify + "\"", ToolsDir) == 0) {
+                string vAudio = Path.Combine(verify, baseAudioRel.Replace('/', '\\'));
+                string vEvents = pair.Source == "mod" ? pair.EventsAbs
+                    : Path.Combine(verify, baseEventsUsed.Replace('/', '\\'));
+                check = SoundPairing.ClassifyFiles(vEvents, vAudio, pair.Source);
+            }
+            if (Directory.Exists(verify)) { try { Directory.Delete(verify, true); } catch { } }
+            if (check == null || check.State != "ok") {
+                if (File.Exists(tmpWad)) File.Delete(tmpWad);
+                DropSoundMod(skinId);
+                pair.State = "untouched";
+                pair.Reason = "VerifyFailed";
+                LogSoundFailureOnce(skinId, "soundfix: pair verification failed for skin {0}, dropping the fix", num);
+                return pair.State;
+            }
+
+            WriteSoundMod(champ, skinId, tmpWad);
+            File.Copy(tmpWad, cachedWad, true);
+            try { File.Delete(tmpWad); } catch { }
+
+            File.WriteAllText(metaPath, "{\"schema\":" + SoundMarker.Schema
+                + ",\"pairState\":\"ok\",\"reason\":\"None\""
+                + ",\"source\":\"" + pair.Source + "\""
+                + ",\"eventsRel\":\"" + (pair.EventsRel ?? "") + "\""
+                + ",\"audioRel\":\"" + baseAudioRel + "\""
+                + ",\"eventsSha\":\"" + (pair.EventsSha ?? "") + "\""
+                + ",\"audioSha\":\"" + (pair.AudioSha ?? "") + "\""
+                + ",\"champion\":" + championId + ",\"skin\":" + skinId
+                + ",\"refsHit\":" + pair.RefsHit + ",\"mediaTotal\":" + pair.MediaTotal
                 + ",\"modWadLength\":" + modLength
                 + ",\"builtAtUtc\":\"" + DateTime.UtcNow.ToString("s") + "Z\"}",
                 new UTF8Encoding(false));
 
-            File.Copy(Path.Combine(SoundModDir(skinId), "WAD", champ + ".wad.client"), cachedWad, true);
-            if (plan.AudioSource == "base")
-                LogSoundOnce(skinId, "soundfix: skin {0} ships no audio, borrowing the base bank ({1})", num, Path.GetFileName(sourceRel));
-            else
-                LogSoundOnce(skinId, "soundfix: using {0} at {1}", Path.GetFileName(sourceRel), plan.TargetRelPaths[0]);
-            return "snd";
-        } catch (Exception ex) { LogSoundFailureOnce(skinId, "soundfix failed: {0}", ex.Message); return ""; }
+            LogSoundOnce(skinId, "soundfix: paired {0} skin {1} with its own events bank ({2}/{3} media ids, source={4})",
+                champ, num, pair.RefsHit, pair.MediaTotal, pair.Source);
+            return pair.State;
+        } catch (Exception ex) {
+            pair.State = "untouched";
+            pair.Reason = "ToolFailed";
+            LogSoundFailureOnce(skinId, "soundfix failed: {0}", ex.Message);
+            return pair.State;
+        }
     }
 
-    // Audio is merged by a separate mod that can arrive after the first build, so a
-    // cached overlay is only trusted while its recorded sound state still holds.
-    static bool CacheMatches(string marker, string cached, int skinId)
+    // Decides what the pair is, without writing anything: the same code answers a real
+    // build and the read-only --sound-report, so a report can never disagree with a build.
+    static SoundPair EvaluatePair(string champ, int championId, int skinId, string champWad,
+                                  ChampionBankIndex index, SoundPair pair)
+    {
+        string low = champ.ToLowerInvariant();
+        int num = skinId % 1000;
+        if (num <= 0) { pair.State = "untouched"; pair.Reason = "BaseSkin"; return pair; }
+
+        string audioSource;
+        string skinAudioRel = ResolveAudioSource(index, low, num, out audioSource);
+        if (skinAudioRel == null || audioSource == "base") {
+            // "No skin bank" means the skin keeps the game's own sound, which is correct
+            // audio: there is nothing to pair and nothing to write. The base bank is only
+            // a fallback for the source, so it must not be reported as a verified pair.
+            pair.State = "untouched";
+            pair.Reason = "NoTargetAudio";
+            return pair;
+        }
+        string baseAudioRel = index.FindExactName(low + "_base_sfx_audio.bnk");
+        if (baseAudioRel == null) {
+            string dir0 = skinAudioRel.Contains("/") ? skinAudioRel.Substring(0, skinAudioRel.LastIndexOf('/')) : "";
+            baseAudioRel = ChampionBankIndex.Normalize((dir0.Length > 0 ? dir0 + "/" : "") + low + "_base_sfx_audio.bnk");
+        }
+        pair.AudioRel = baseAudioRel;
+        pair.AudioSrcRel = ChampionBankIndex.Normalize(skinAudioRel);
+        pair.AudioSrcAbs = index.AbsolutePath(skinAudioRel);
+        pair.AudioAbs = index.AbsolutePath(baseAudioRel);
+        pair.AudioSha = WwiseBank.Sha256File(pair.AudioSrcAbs);
+
+        // Same slot, or byte identical banks: the base audio already is what this skin
+        // plays, so a copy would be 2 MB of nothing (Aatrox 266033 is byte identical).
+        string shaBase = WwiseBank.Sha256File(pair.AudioAbs);
+        bool sameSlot = string.Equals(ChampionBankIndex.Normalize(skinAudioRel),
+                                      ChampionBankIndex.Normalize(baseAudioRel), StringComparison.OrdinalIgnoreCase);
+        if (sameSlot || (pair.AudioSha.Length > 0 && pair.AudioSha == shaBase)) {
+            pair.State = "same";
+            pair.Reason = "IdenticalBytes";
+            return pair;
+        }
+
+        // Candidate half of the pair #1: the events bank the skin mod ships. It is
+        // measured, never assumed - that is the whole point of research R1.
+        string modScan = champWad == null ? null : EnsureModScan(skinId, champWad);
+        string modEventsRel = modScan == null ? null : FirstSuffix(modScan, "_sfx_events.bnk");
+        string modEventsAbs = modEventsRel == null ? null
+            : Path.Combine(modScan, modEventsRel.Replace('/', '\\'));
+
+        // Candidate #2: the game's own events bank for that skin number, used when the mod
+        // ships none (a pure recolour mod, for instance).
+        string skinEventsRel = index.FindBySuffix("_skin" + num.ToString("D2") + "_sfx_events.bnk");
+        string gameEventsAbs = skinEventsRel == null ? null : index.AbsolutePath(skinEventsRel);
+
+        SoundPair best = null;
+        if (modEventsAbs != null && File.Exists(modEventsAbs)) {
+            best = SoundPairing.ClassifyFiles(modEventsAbs, pair.AudioSrcAbs, "mod");
+            best.EventsRel = ChampionBankIndex.Normalize(modEventsRel);
+            best.EventsAbs = modEventsAbs;
+        }
+        if (gameEventsAbs != null && File.Exists(gameEventsAbs) && (best == null || best.State != "ok")) {
+            var alt = SoundPairing.ClassifyFiles(gameEventsAbs, pair.AudioSrcAbs, "game-skin");
+            alt.EventsRel = ChampionBankIndex.Normalize(skinEventsRel);
+            alt.EventsAbs = gameEventsAbs;
+            // Report the candidate that came closest when neither is complete, so the log
+            // names the bank that actually failed instead of a vague "no pair".
+            if (best == null || alt.RefsHit > best.RefsHit) best = alt;
+        }
+        if (best == null) {
+            pair.State = "untouched";
+            pair.Reason = "NoEventsAnywhere";
+            return pair;
+        }
+        pair.Source = best.Source;
+        pair.EventsRel = best.EventsRel;
+        pair.EventsAbs = best.EventsAbs;
+        pair.EventsSha = best.EventsSha;
+        pair.RefsHit = best.RefsHit;
+        pair.MediaTotal = best.MediaTotal;
+        pair.State = best.State;
+        pair.Reason = best.Reason;
+        return pair;
+    }
+
+    // A marker is only as good as the pair behind it: an overlay built from a half pair is
+    // the bug this feature exists for, so the marker is parsed, not string-matched, and it
+    // is invalidated when the game's own wad changed.
+    static bool CacheMatches(string marker, string cached, int skinId, string gameWadKey)
     {
         if (!File.Exists(marker) || !Directory.Exists(Path.Combine(cached, "DATA"))) return false;
-        string state = "";
-        try { state = File.ReadAllText(marker).Trim(); } catch { return false; }
-        bool wantSnd = Directory.Exists(SoundModDir(skinId));
-        if (state == "snd") return wantSnd;
-        // A fantome without events banks, or a champion with no bank for this number, is a
-        // fact about the skin: pruning the mod folders does not invalidate it.
-        if (state == "noevents" || state == "noaudio") return true;
-        return wantSnd;
+        string state, reason, markerGame;
+        if (!SoundMarker.TryRead(marker, out state, out reason, out markerGame)) return false;
+        if (!string.IsNullOrEmpty(gameWadKey) && !string.IsNullOrEmpty(markerGame) && markerGame != gameWadKey) {
+            Log("overlay cache stale for skin {0}: the game wad changed", skinId);
+            return false;
+        }
+        if (state == "ok") return Directory.Exists(SoundModDir(skinId));
+        // "same" and "untouched" are facts about the skin: the overlay carries the game's
+        // own banks and stays correct until the game wad or the mod changes.
+        return true;
+    }
+
+    static string GameWadPath(int championId)
+    {
+        string champ = ChampionName(championId);
+        if (champ == null) return null;
+        string game = FindGameDir();
+        if (game == null) return null;
+        string p = Path.Combine(game, "DATA", "FINAL", "Champions", champ + ".wad.client");
+        return File.Exists(p) ? p : null;
+    }
+
+    // A sndfix folder that no longer completes the pair must not be merged: mkoverlay would
+    // copy its audio over the game's bank and silence a skin that used to work.
+    static void DropSoundMod(int skinId)
+    {
+        try {
+            string dir = SoundModDir(skinId);
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        } catch (Exception ex) { Log("soundfix: could not drop {0}: {1}", SoundModName(skinId), ex.Message); }
+    }
+
+    // Reads the mod's own wad once, read-only, and keeps the tree: the events bank is half
+    // of the pair and the mod wad is never rewritten (research R6).
+    static string EnsureModScan(int skinId, string champWad)
+    {
+        string root = Path.Combine(Work, "modscan", skinId.ToString());
+        string marker = Path.Combine(Work, "modscan", skinId + ".done");
+        long length = 0;
+        long ticks = 0;
+        try {
+            var fi = new FileInfo(champWad);
+            length = fi.Length;
+            ticks = fi.LastWriteTimeUtc.Ticks;
+        } catch { return null; }
+        // Length alone is not an identity: the same skin re-extracted from its fantome has
+        // the same size but different contents, and a stale scan then hides the mod events
+        // bank (the pair silently falls back to the game's and the build disagrees with
+        // --sound-report).
+        string want = length.ToString() + ":" + ticks.ToString();
+        if (File.Exists(marker)) {
+            try { if (File.ReadAllText(marker).Trim() == want && Directory.Exists(root)) return root; } catch { }
+        }
+        Directory.CreateDirectory(Path.Combine(Work, "modscan"));
+        try {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            Directory.CreateDirectory(root);
+            if (!File.Exists(WadExtract)) { Log("soundfix skipped: missing tool {0}", WadExtract); return null; }
+            if (RunTool(WadExtract, "\"" + champWad + "\" \"" + root + "\"", ToolsDir) != 0) return null;
+            File.WriteAllText(marker, want);
+            return root;
+        } catch (Exception ex) { Log("soundfix: reading the mod wad failed: {0}", ex.Message); return null; }
+    }
+
+    // A report has to see exactly the wad a build would use. When the skin mod has not been
+    // materialized yet, the fantome is read into a scan-only folder instead: the answer must
+    // not depend on whether some earlier build happened to run (contract C1 - a report owns
+    // nothing, so it writes neither the mods folder nor sndfix).
+    static string ModWadForReport(int championId, int skinId)
+    {
+        string champ = ChampionName(championId);
+        if (champ == null) return null;
+        string built = Path.Combine(Work, "mods", "rose_" + skinId, "WAD", champ + ".wad.client");
+        if (File.Exists(built)) return built;
+        string fantome = ResolveFantome(championId, skinId);
+        if (fantome == null || !File.Exists(fantome)) return null;
+        string root = Path.Combine(Work, "modscan-mod", skinId.ToString());
+        string marker = Path.Combine(Work, "modscan-mod", skinId + ".done");
+        long length, ticks;
+        try {
+            var fi = new FileInfo(fantome);
+            length = fi.Length;
+            ticks = fi.LastWriteTimeUtc.Ticks;
+        } catch { return null; }
+        string want = length.ToString() + ":" + ticks.ToString();
+        string wad = FirstWad(root);
+        if (wad != null && File.Exists(marker)) {
+            try { if (File.ReadAllText(marker).Trim() == want) return wad; } catch { }
+        }
+        try {
+            Directory.CreateDirectory(Path.Combine(Work, "modscan-mod"));
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            string stage = root + ".stage";
+            if (Directory.Exists(stage)) Directory.Delete(stage, true);
+            Directory.CreateDirectory(root);
+            Directory.CreateDirectory(stage);
+            ZipFile.ExtractToDirectory(fantome, stage);
+            string wadSrc = Path.Combine(stage, "WAD");
+            if (Directory.Exists(wadSrc)) {
+                foreach (string f in Directory.GetFiles(wadSrc, "*.wad.client"))
+                    File.Copy(f, Path.Combine(root, Path.GetFileName(f)), true);
+            }
+            Directory.Delete(stage, true);
+            wad = FirstWad(root);
+            if (wad == null) return null;
+            File.WriteAllText(marker, want);
+            return wad;
+        } catch (Exception ex) {
+            Log("soundfix: reading {0}.fantome for a report failed: {1}", skinId, ex.Message);
+            return null;
+        }
+    }
+
+    static string FirstWad(string root)
+    {
+        try {
+            if (!Directory.Exists(root)) return null;
+            foreach (string f in Directory.GetFiles(root, "*.wad.client")) return f;
+        } catch { }
+        return null;
+    }
+
+    static string FirstSuffix(string root, string suffix)
+    {
+        try {
+            foreach (string f in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) {
+                if (!f.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
+                return f.Substring(root.Length).TrimStart('\\', '/').Replace('\\', '/');
+            }
+        } catch { }
+        return null;
     }
     static string SoundModName(int skinId) { return "sndfix_" + skinId; }
 
@@ -1275,7 +1552,11 @@ static class Injector
                     int skin = 0;
                     bool known = us > 0 && int.TryParse(name.Substring(us + 1), out skin) && skin > 0;
                     if (known && keepSkins.Contains(skin)) continue;
-                    if (kept++ < 6) continue;
+                    // A mod folder is a few megabytes, so deleting it buys no space and
+                    // costs a full re-extract on the next pick (over a second, measured).
+                    // Only folders nobody touched for two days age out.
+                    if (Directory.GetLastWriteTimeUtc(d) > DateTime.UtcNow.AddDays(-2)) continue;
+                    if (kept++ < 12) continue;
                     DropDir(ref freed, ref count, d);
                 }
             }
@@ -1308,7 +1589,9 @@ static class Injector
                     bool temp = name.StartsWith("stage_", StringComparison.OrdinalIgnoreCase)
                              || name.StartsWith("sndstage_", StringComparison.OrdinalIgnoreCase)
                              || name.StartsWith("sndbuild_", StringComparison.OrdinalIgnoreCase)
-                             || name.StartsWith("strip_", StringComparison.OrdinalIgnoreCase);
+                             || name.StartsWith("strip_", StringComparison.OrdinalIgnoreCase)
+                             || name.StartsWith("modscan-mod", StringComparison.OrdinalIgnoreCase)
+                             || name.StartsWith("verify_", StringComparison.OrdinalIgnoreCase);
                     if (!temp) continue;
                     if (Directory.GetLastWriteTimeUtc(d) > DateTime.UtcNow.AddHours(-6)) continue;
                     DropDir(ref freed, ref count, d);
@@ -1319,95 +1602,9 @@ static class Injector
         if (count > 0) Log("cache prune: freed {0:N0} MB in {1} folders", freed / (1024 * 1024), count);
         else Log("cache prune: nothing to free");
     }
-    sealed class SoundBankPlan
-    {
-        public string Champion { get; set; }
-        public int ChampionId { get; set; }
-        public int SkinId { get; set; }
-        public string EventsRelPath { get; set; }
-        public List<string> TargetRelPaths { get; private set; }
-        public string AudioSource { get; set; }
-        public string AudioSrcRelPath { get; set; }
-
-        public SoundBankPlan()
-        {
-            TargetRelPaths = new List<string>();
-        }
-    }
-
-    // Where the audio has to go, derived from the events bank the mod itself ships:
-    // that directory is the slot the mod registered, so the audio belongs there under
-    // the base name. No path literal is involved.
-    static SoundBankPlan ResolveSoundPlan(int championId, int skinId, string champWad)
-    {
-        string scanRoot = Path.Combine(Work, "modscan", skinId.ToString());
-        string scanMarker = Path.Combine(Work, "modscan", skinId + ".done");
-        Directory.CreateDirectory(Path.Combine(Work, "modscan"));
-        long length = new FileInfo(champWad).Length;
-        string markerBody = length.ToString();
-        string eventsNote = Path.Combine(Work, "mods", "rose_" + skinId, "rose-events.txt");
-        if (File.Exists(scanMarker) && File.ReadAllText(scanMarker) == markerBody + "|noevents") {
-            // This fantome carries no audio events bank at all, so the game keeps its own
-            // audio; remembering that keeps the next run from unpacking 200 MB again.
-            // Unless the folder was recovered: then the bank still has a home.
-            if (!File.Exists(eventsNote)) return null;
-        }
-        if (!(File.Exists(scanMarker) && File.ReadAllText(scanMarker) == markerBody)) {
-            if (Directory.Exists(scanRoot)) Directory.Delete(scanRoot, true);
-            Directory.CreateDirectory(scanRoot);
-            if (!File.Exists(WadExtract)) { Log("soundfix skipped: missing tool {0}", WadExtract); return null; }
-            if (RunTool(WadExtract, "\"" + champWad + "\" \"" + scanRoot + "\"", ToolsDir) != 0) return null;
-            File.WriteAllText(scanMarker, markerBody);
-        }
-
-        string eventsRel = null;
-        foreach (string f in Directory.GetFiles(scanRoot, "*_sfx_events.bnk", SearchOption.AllDirectories)) {
-            eventsRel = f.Substring(scanRoot.Length).TrimStart('\\', '/');
-            break;
-        }
-        if (eventsRel == null) {
-            // The mod's own events bank was dropped on purpose (it pointed at audio the mod
-            // does not ship); the folder it used is cached beside the mod instead.
-            try {
-                string note = eventsNote;
-                if (File.Exists(note)) {
-                    string dir = File.ReadAllText(note).Trim().TrimEnd('/');
-                    if (dir.Length > 0) {
-                        string champ0 = Path.GetFileName(champWad);
-                        champ0 = champ0.Substring(0, champ0.Length - ".wad.client".Length);
-                        string low0 = champ0.ToLowerInvariant();
-                        string synthetic = dir + "/" + low0 + "_base_sfx_events.bnk";
-                        File.WriteAllText(scanMarker, markerBody);
-                        var p0 = new SoundBankPlan {
-                            Champion = champ0,
-                            ChampionId = championId,
-                            SkinId = skinId,
-                            EventsRelPath = ChampionBankIndex.Normalize(synthetic)
-                        };
-                        p0.TargetRelPaths.Add(ChampionBankIndex.Normalize(dir + "/" + low0 + "_base_sfx_audio.bnk"));
-                        return p0;
-                    }
-                }
-            } catch { }
-            File.WriteAllText(scanMarker, markerBody + "|noevents");
-            return null;
-        }
-
-        string champ = Path.GetFileName(champWad);
-        champ = champ.Substring(0, champ.Length - ".wad.client".Length);
-        string low = champ.ToLowerInvariant();
-        string eventsDir = eventsRel.Contains("/") ? eventsRel.Substring(0, eventsRel.LastIndexOf('/')) : "";
-
-        var plan = new SoundBankPlan {
-            Champion = champ,
-            ChampionId = championId,
-            SkinId = skinId,
-            EventsRelPath = ChampionBankIndex.Normalize(eventsRel)
-        };
-        plan.TargetRelPaths.Add(ChampionBankIndex.Normalize(
-            (eventsDir.Length > 0 ? eventsDir + "/" : "") + low + "_base_sfx_audio.bnk"));
-        return plan;
-    }
+    // Deliberately removed: deriving the target path from the events folder alone. The
+    // folder was only half of the answer - a bank only plays when the events bank next to
+    // it asks for the media ids it owns, which ApplySoundFix now measures (spec 004 R1).
 
     // Skin audio first (its own slot), base audio as the audible fallback. The chosen
     // bank is reported with the real path it was found at, so the caller can keep it
@@ -1467,7 +1664,36 @@ static class Injector
     {
         try {
             Directory.CreateDirectory(Live);
-            foreach (string f in Directory.GetFiles(src, "*", SearchOption.AllDirectories)) {
+            var files = Directory.GetFiles(src, "*", SearchOption.AllDirectories);
+            // The live folder is only ever added to, so after a patch the previous patch's
+            // wads keep shadowing the game: wrong textures, wrong (or missing) sound, and
+            // nothing in the log says why. The fingerprint is taken over the *game's* own
+            // champion wads (names, sizes, timestamps - no file contents), so it changes
+            // when the game is patched and not when the player switches champion.
+            string game = FindGameDir();
+            var gameWads = new List<string>();
+            if (game != null) {
+                try {
+                    string chDir = Path.Combine(game, "DATA", "FINAL", "Champions");
+                    if (Directory.Exists(chDir)) gameWads.AddRange(Directory.GetFiles(chDir, "*.wad.client"));
+                } catch { }
+            }
+            string fpPath = Path.Combine(Live, ".fingerprint");
+            string fp = gameWads.Count > 0 ? LiveFingerprint.Compute(gameWads) : "";
+            if (fp.Length > 0) {
+                string prev = LiveFingerprint.Read(fpPath);
+                if (prev != null && prev.Length > 0 && prev != fp) {
+                    Log("live reset: game data changed (fingerprint mismatch)");
+                    try {
+                        // The live tree mirrors DATA\FINAL\... so this has to recurse: a
+                        // top-level scan finds nothing and the stale wads keep winning.
+                        foreach (string old in Directory.GetFiles(Live, "*.wad.client", SearchOption.AllDirectories)) {
+                            try { File.Delete(old); } catch (Exception ex) { Log("live reset: {0} busy ({1})", Path.GetFileName(old), ex.Message); }
+                        }
+                    } catch { }
+                }
+            }
+            foreach (string f in files) {
                 string rel = f.Substring(src.Length).TrimStart('\\');
                 string dst = Path.Combine(Live, rel);
                 Directory.CreateDirectory(Path.GetDirectoryName(dst));
@@ -1479,6 +1705,7 @@ static class Injector
                     try { File.Copy(f, dst, true); } catch (Exception ex2) { Log("live swap failed: {0} ({1})", rel, ex2.Message); return false; }
                 }
             }
+            if (fp.Length > 0) LiveFingerprint.Write(fpPath, fp);
             return true;
         } catch (Exception ex) { Log("live populate failed: {0}", ex.Message); return false; }
     }
@@ -1590,23 +1817,103 @@ static class Injector
             int num = s % 1000;
             string source;
             string rel = ResolveAudioSource(index, champ.ToLowerInvariant(), num, out source);
-            // A skin whose fantome carries no events bank never gets a sound mod, and that
-            // verdict is recorded on its overlay marker: report it instead of promising audio.
+            // What the built overlay carries wins over what the game offers: when the pair
+            // was cancelled the skin plays the game's own sound, and promising audio here
+            // is what made a silent skin look fine to every probe.
+            string pairState = "unknown", pairReason = "", markerGame = "";
             try {
                 string mk = Path.Combine(CacheDir(c, s, ""), ".ok");
-                if (File.Exists(mk) && File.ReadAllText(mk).Trim() == "noevents") { source = "none"; rel = null; }
+                if (File.Exists(mk) && SoundMarker.TryRead(mk, out pairState, out pairReason, out markerGame)) {
+                    if (pairState == "untouched") { source = "none"; rel = null; }
+                    else if (pairState == "same") { source = "base"; }
+                } else { pairState = "unknown"; pairReason = ""; }
             } catch { }
-            var plan = new SoundBankPlan { Champion = champ, ChampionId = c, SkinId = s, AudioSource = source, AudioSrcRelPath = rel };
             var utf8 = new UTF8Encoding(false);
             using (var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8)) {
                 stdout.AutoFlush = true;
                 stdout.WriteLine("{\"champion\":" + c + ",\"champ\":\"" + champ + "\",\"skin\":" + s
                     + ",\"audioSource\":\"" + source + "\""
+                    + ",\"pairState\":\"" + pairState + "\",\"pairReason\":\"" + pairReason + "\""
                     + ",\"audioSrcRelPath\":\"" + (rel ?? "") + "\""
                     + ",\"target\":\"" + (source == "none" ? "" :
                         (Path.GetDirectoryName(rel) ?? "").Replace('\\', '/') + "/" + champ.ToLowerInvariant() + "_base_sfx_audio.bnk") + "\"}");
             }
             return source == "none" ? 2 : 0;
+        }
+
+        if (args.Length > 0 && args[0] == "--sound-report") {
+            // Read-only answer to "would this skin make a sound, and why not?": the same
+            // decision a real build makes, without touching the overlay, the mods, the live
+            // folder or any marker (contract C1).
+            int c = 0, s = 0;
+            if (args.Length >= 3) { int.TryParse(args[1], out c); int.TryParse(args[2], out s); }
+            Log("sound-report champ={0} skin={1}", c, s);
+            var utf8 = new UTF8Encoding(false);
+            if (c <= 0 || s <= 0) {
+                using (var bad = new StreamWriter(Console.OpenStandardOutput(), utf8)) {
+                    bad.WriteLine("{\"error\":\"usage: --sound-report <champ> <skin>\"}");
+                }
+                return 2;
+            }
+            string champR = ChampionName(c);
+            var indexR = champR == null ? null : EnsureChampionBanks(champR);
+            if (champR == null || indexR == null) {
+                using (var bad = new StreamWriter(Console.OpenStandardOutput(), utf8)) {
+                    bad.WriteLine("{\"error\":\"no game banks\",\"champion\":" + c + "}");
+                }
+                return 2;
+            }
+            string modWad = ModWadForReport(c, s);
+            var rp = new SoundPair();
+            EvaluatePair(champR, c, s, modWad, indexR, rp);
+            string mstate = "unknown", mreason = "", mgame = "";
+            try {
+                string mk = Path.Combine(CacheDir(c, s, ""), ".ok");
+                if (!(File.Exists(mk) && SoundMarker.TryRead(mk, out mstate, out mreason, out mgame))) {
+                    mstate = "unknown"; mreason = ""; mgame = "";
+                }
+            } catch { }
+            using (var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8)) {
+                stdout.AutoFlush = true;
+                stdout.WriteLine("{\"champion\":" + c + ",\"champ\":\"" + champR + "\",\"skin\":" + s
+                    + ",\"state\":\"" + rp.State + "\",\"reason\":\"" + rp.Reason + "\""
+                    + ",\"source\":\"" + (rp.Source ?? "") + "\""
+                    + ",\"eventsRel\":\"" + (rp.EventsRel ?? "") + "\""
+                    + ",\"audioRel\":\"" + (rp.AudioRel ?? "") + "\""
+                    + ",\"audioSrcRel\":\"" + (rp.AudioSrcRel ?? "") + "\""
+                    + ",\"audioSha\":\"" + (rp.AudioSha ?? "") + "\""
+                    + ",\"eventsSha\":\"" + (rp.EventsSha ?? "") + "\""
+                    + ",\"refsHit\":" + rp.RefsHit + ",\"mediaTotal\":" + rp.MediaTotal
+                    + ",\"modPresent\":" + (modWad != null ? "true" : "false")
+                    + ",\"gameWad\":\"" + SoundMarker.GameWadKey(GameWadPath(c)) + "\""
+                    + ",\"markerState\":\"" + mstate + "\",\"markerReason\":\"" + mreason + "\""
+                    + ",\"markerGame\":\"" + (mgame ?? "") + "\"}");
+            }
+            // 0 = this skin will play the audio it should, 4 = nothing was written and the
+            // game's own sound stays, 2 = the question could not be answered.
+            return rp.State == "ok" || rp.State == "same" ? 0 : 4;
+        }
+
+        if (args.Length > 0 && args[0] == "--pair-check") {
+            // Answers one question about two files already on disk: can the events bank
+            // address the audio bank? Probes use it to judge a built overlay instead of
+            // trusting that a copy happened; nothing is written.
+            var utf8 = new UTF8Encoding(false);
+            if (args.Length < 3) {
+                using (var bad = new StreamWriter(Console.OpenStandardOutput(), utf8))
+                    bad.WriteLine("{\"error\":\"usage: --pair-check <events.bnk> <audio.bnk>\"}");
+                return 2;
+            }
+            Log("pair-check events={0} audio={1}", args[1], args[2]);
+            var pc = SoundPairing.ClassifyFiles(args[1], args[2], "manual");
+            using (var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8)) {
+                stdout.AutoFlush = true;
+                stdout.WriteLine("{\"state\":\"" + pc.State + "\",\"reason\":\"" + pc.Reason + "\""
+                    + ",\"refsHit\":" + pc.RefsHit + ",\"mediaTotal\":" + pc.MediaTotal
+                    + ",\"eventsSha\":\"" + (pc.EventsSha ?? "") + "\""
+                    + ",\"audioSha\":\"" + (pc.AudioSha ?? "") + "\"}");
+            }
+            return pc.State == "ok" ? 0 : 4;
         }
 
         if (warm && args.Length >= 3) {

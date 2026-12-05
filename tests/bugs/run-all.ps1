@@ -1,6 +1,7 @@
 <#
 Run every probe (002 regressions plus the 003 sound, layout and timing ones).
-Exit 1 when any probe fails.
+Each probe's output is kept in out\<probe>.txt so a red run is diagnosable
+without re-running it. Exit 1 when any probe fails.
 #>
 param([string]$Root)
 if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
@@ -10,18 +11,32 @@ $probes = @(
     'probe-overlay-reuse.ps1',
     'probe-sound-paths.ps1',
     'probe-sound-cache.ps1',
+    'probe-sound-pairing.ps1',
     'probe-sound-matrix.ps1',
+    'probe-live-fingerprint.ps1',
     'probe-layouts.ps1',
     'probe-inject-timing.ps1',
     'probe-failure-logs.ps1',
     'probe-package.ps1'
 )
+$outDir = Join-Path $PSScriptRoot 'out'
+if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir | Out-Null }
 $pass = 0; $fail = 0
 foreach ($p in $probes) {
     $path = Join-Path $PSScriptRoot $p
     if (-not (Test-Path $path)) { Write-Host "skip $p (missing)"; continue }
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $path -Root $Root | Out-Null
-    if ($LASTEXITCODE -eq 0) { $pass++ } else { $fail++ }
+    $log = Join-Path $outDir ($p -replace '\.ps1$', '.txt')
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $path -Root $Root *> $log
+    if ($LASTEXITCODE -eq 0) {
+        $pass++
+        $tail = (Get-Content $log | Select-Object -Last 1)
+        Write-Host ("ok   {0,-30} {1}" -f $p, $tail)
+    } else {
+        $fail++
+        Write-Host ("FAIL {0}" -f $p)
+        Get-Content $log | Select-String -Pattern 'FAIL|Error|Exception' |
+            Select-Object -First 6 | ForEach-Object { Write-Host ("     " + $_.Line) }
+    }
 }
 Write-Host ("probes: {0} passed, {1} failed" -f $pass, $fail)
 if ($fail -gt 0) { exit 1 } else { exit 0 }

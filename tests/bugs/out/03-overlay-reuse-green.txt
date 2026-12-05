@@ -1,7 +1,0 @@
-﻿probe=03-overlay-reuse
-PASS injector found D:\cslol\Rose\_internal\rose-cslol\RoseCslol.exe
-PASS first build produced an overlay expect overlay ok
-PASS second build hit the cache expect overlay cache hit
-PASS no tool timeout expect no tool timeout
-PASS log has no BOM expect first bytes not EF BB BF
-summary: 5 checks, 0 failed

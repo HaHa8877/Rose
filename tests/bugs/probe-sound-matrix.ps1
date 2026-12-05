@@ -1,26 +1,35 @@
 <#
-003 T042/T055: the sound fix has to hold for the spread SC-001 promises - 5 champions x
-earlier probe pinned down. Some fantomes ship no audio events bank at all - the game then
-keeps its own audio, so those pairs are skipped instead of failed (the injector says
-"soundfix skipped: no events bank"). For every pair that does produce a sound mod, the
-packed wad must contain a bank of exactly the size the champion index reported.
+004 US1 (SC-001/SC-002): the sound fix has to hold across the catalogue, not just for the two
+pairs that were measured by hand. For every skin this probe asks --sound-report what the
+injector decided, builds the overlay, and then judges the product:
+
+  ok        -> a sndfix mod exists and carries a bank of exactly the size the champion index
+               reported for the skin's own audio; a game-skin pair also carries the events bank
+  untouched -> only ever accepted with reason NoTargetAudio (the skin ships no bank of its
+               own, so the game's own sound is correct); any other reason is a failure
+  same      -> accepted, the base audio already is the skin's bank
+
+A skin whose overlay marker does not record the pair (schema 3) is a failure even when the
+bytes are right, because the next run would trust an unverified cache entry.
 #>
 param(
     [int]$TargetPairs = 10,
     [int]$MinChampions = 5,
     [int]$MaxAttempts = 30,
+    [string]$Root,
     [string]$OutDir = (Join-Path $PSScriptRoot 'out')
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_common.ps1')
 
-$tools = 'D:\cslol\Rose\_internal\rose-cslol'
-$exe = Join-Path $tools 'RoseCslol.exe'
+if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
+$exe = Get-Injector
+if (-not $exe) { Write-Host 'FAIL: injector not found'; exit 1 }
+$tools = Split-Path -Parent $exe
 $wadExtract = Join-Path $tools 'wad-extract.exe'
 $skinsDir = Join-Path $env:LOCALAPPDATA 'Rose\skins'
-$bridge = Join-Path $env:LOCALAPPDATA 'Rose\cslol-bridge'
-$logPath = Join-Path $bridge 'injector.log'
+$logPath = Join-Path $BridgeDir 'injector.log'
 
 $failures = New-Object System.Collections.Generic.List[string]
 function Check([bool]$ok, [string]$what) {
@@ -29,25 +38,26 @@ function Check([bool]$ok, [string]$what) {
 }
 
 function BankSize([string]$champName, [string]$rel) {
-    foreach ($g in (Get-ChildItem (Join-Path $bridge 'work\game') -Directory -ErrorAction SilentlyContinue)) {
-        $idx = Join-Path $g.FullName 'index.json'
-        if (-not (Test-Path $idx)) { continue }
-        $data = Get-Content $idx -Raw | ConvertFrom-Json
-        if (-not $data.champion) { continue }
-        if ($data.champion.ToLower() -ne $champName.ToLower()) { continue }
-        foreach ($prop in $data.files.PSObject.Properties) {
-            if ($prop.Name -eq $rel) { return [int64]$prop.Value }
-        }
+    if (-not $rel) { return $null }
+    $idx = Join-Path $BridgeDir ("work\game\{0}\index.json" -f $champName)
+    if (-not (Test-Path $idx)) { return $null }
+    $data = Get-Content $idx -Raw | ConvertFrom-Json
+    $key = $rel.ToLowerInvariant()
+    foreach ($prop in $data.files.PSObject.Properties) {
+        if ($prop.Name.ToLowerInvariant() -eq $key) { return [int64]$prop.Value }
     }
     return $null
 }
 
-Write-Host "probe: sound matrix"
+Write-Host 'probe: sound matrix'
+
+$logStart = 0
+if (Test-Path $logPath) { $logStart = (Get-Content $logPath).Count }
 
 $pool = @()
 if (Test-Path $skinsDir) {
     # Champions with the widest catalogues go first: a model-only fantome ships no audio
-    # events bank at all, so a run that starts at champion 1 spends its budget on skips.
+    # bank at all, so a run that starts at champion 1 spends its budget on skips.
     foreach ($c in (Get-ChildItem $skinsDir -Directory)) {
         $all = @(Get-ChildItem $c.FullName -Recurse -Filter '*.fantome' -File -ErrorAction SilentlyContinue | Sort-Object FullName)
         if ($all.Count -ge 2) { $pool += , @([int]$c.Name, $all, $all.Count) }
@@ -58,9 +68,12 @@ if (Test-Path $skinsDir) {
 $passed = 0
 $attempts = 0
 $champsSeen = New-Object System.Collections.Generic.HashSet[int]
-$ownAudio = 0
-$borrowed = 0
+$modEvents = 0
+$gameEvents = 0
+$alreadySame = 0
 $skipped = 0
+$noFix = 0
+$markersOk = 0
 
 foreach ($entry in $pool) {
     if ($passed -ge $TargetPairs -or $attempts -ge $MaxAttempts) { break }
@@ -74,69 +87,126 @@ foreach ($entry in $pool) {
         $skin = [int]$f.BaseName
         $attempts++
 
-        $before = 0
-        if (Test-Path $logPath) { $before = (Get-Content $logPath).Count }
-
-        $plan = (& $exe --test-sound $champ $skin 2>$null) | ConvertFrom-Json
-        & $exe --test $champ $skin | Out-Null
-
-        $tail = @()
-        if (Test-Path $logPath) { $tail = (Get-Content $logPath | Select-Object -Skip $before) }
-        $noEvents = (($tail | Where-Object { $_ -like '*soundfix skipped: no events bank*' }).Count -gt 0) -or ($plan.audioSource -eq 'none')
-
-        $wadDir = Join-Path $bridge ("work\mods\sndfix_" + $skin + "\WAD")
-        $wad = Get-ChildItem $wadDir -Filter '*.wad.client' -File -ErrorAction SilentlyContinue | Select-Object -First 1
-
-        if ($null -eq $wad) {
-            if ($noEvents) {
-                $skipped++
-                Write-Host ("  SKIP  {0}/{1} ships no events bank, the game keeps its own audio" -f $champ, $skin)
-                continue
-            }
-            $msg = "{0}/{1} produced no sound mod and no reason was logged" -f $champ, $skin
-            Check $false $msg
+        $rep = $null
+        $raw = & $exe --sound-report $champ $skin 2>$null
+        try { $rep = $raw | ConvertFrom-Json } catch { }
+        if ($null -eq $rep -or $rep.error) {
+            Check $false ("{0}/{1} report answered ({2})" -f $champ, $skin, ($raw -join ' '))
             continue
         }
 
-        $expected = BankSize $plan.champ $plan.audioSrcRelPath
-        $dst = Join-Path $env:TEMP ("matrix-" + $champ + "-" + $skin)
-        if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
-        New-Item -ItemType Directory -Force -Path $dst | Out-Null
-        & $wadExtract $wad.FullName $dst | Out-Null
-        $sizes = @(Get-ChildItem $dst -Recurse -File | ForEach-Object { $_.Length })
+        $before = 0
+        if (Test-Path $logPath) { $before = (Get-Content $logPath).Count }
+        & $exe --test $champ $skin | Out-Null
+        $tail = @()
+        if (Test-Path $logPath) { $tail = @(Get-Content $logPath | Select-Object -Skip $before) }
 
-        # SC-002: the borrowed-audio case must say so, the own-audio case must not.
-        # A cached run prints only "soundfix: cached", so the wording is checked on
-        # the runs that actually made the decision.
-        $tailText = ($tail -join [Environment]::NewLine)
-        $saidBorrow = ($tailText -like '*borrowing the base bank*') -or ($tailText -like '*ships no audio*')
-        $decided = ($tailText -like '*soundfix: using*') -or ($tailText -like '*ships no audio*')
-        if ($plan.audioSource -eq 'base') {
-            if ($decided) {
-                $what = "{0}/{1} borrowed the base bank and said so" -f $champ, $skin
-                Check $saidBorrow $what
+        if ($rep.state -eq 'ok') {
+            $wadDir = Join-Path $BridgeDir ('work\mods\sndfix_' + $skin + '\WAD')
+            $wad = Get-ChildItem $wadDir -Filter '*.wad.client' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($null -eq $wad) {
+                Check $false ("{0}/{1} reported ok but produced no sound mod" -f $champ, $skin)
+                continue
             }
-        } elseif ($decided) {
-            $what = "{0}/{1} used its own audio and did not claim to borrow" -f $champ, $skin
-            Check (-not $saidBorrow) $what
-        }
+            $dst = Join-Path $env:TEMP ('matrix-' + $champ + '-' + $skin)
+            if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
+            New-Item -ItemType Directory -Force -Path $dst | Out-Null
+            & $wadExtract $wad.FullName $dst | Out-Null
+            $sizes = @(Get-ChildItem $dst -Recurse -File | ForEach-Object { $_.Length })
+            $expected = BankSize $rep.champ $rep.audioSrcRel
+            $ok = ($null -ne $expected) -and ($sizes -contains $expected)
+            Check $ok ("{0}/{1} packed the {2} bank ({3} B, {4} file(s))" -f $champ, $skin, $rep.source, $expected, $sizes.Count)
+            if (-not $ok) { continue }
 
-        $ok = ($null -ne $expected) -and ($sizes -contains $expected)
-        $what = "{0}/{1} packed the {2} bank ({3} B)" -f $champ, $skin, $plan.audioSource, $expected
-        Check $ok $what
-        if ($ok) {
+            # Who carries the events bank is part of the contract (research R3: each bank
+            # file is supplied by exactly one mod, so mkoverlay's conflict order never
+            # matters). A mod pair keeps them in the skin mod; a game-skin pair has to
+            # write them next to the audio.
+            $markerPath = Join-Path $BridgeDir ("overlay-cache\{0}\{1}\.ok" -f $champ, $skin)
+            $mtext = ''
+            if (Test-Path $markerPath) { $mtext = Get-Content $markerPath -Raw }
+            $eventsSha = ''
+            if ($mtext -match '"eventsSha":"([0-9A-Fa-f]*)') { $eventsSha = $matches[1].ToUpperInvariant() }
+
+            if ($rep.source -eq 'game-skin') {
+                Check ($sizes.Count -ge 2) ("{0}/{1} wrote the events bank next to the audio" -f $champ, $skin)
+            }
+            elseif ($rep.source -eq 'mod') {
+                Check ($sizes.Count -eq 1) ("{0}/{1} did not duplicate the mod's events bank" -f $champ, $skin)
+                $modWad = Get-ChildItem (Join-Path $BridgeDir ('work\mods\rose_' + $skin + '\WAD')) -Filter '*.wad.client' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($null -eq $modWad) {
+                    Check $false ("{0}/{1} skin mod is missing but the pair points at it" -f $champ, $skin)
+                } else {
+                    $mdst = Join-Path $env:TEMP ('matrix-mod-' + $champ + '-' + $skin)
+                    if (Test-Path $mdst) { Remove-Item $mdst -Recurse -Force }
+                    New-Item -ItemType Directory -Force -Path $mdst | Out-Null
+                    & $wadExtract $modWad.FullName $mdst | Out-Null
+                    $ev = Get-ChildItem $mdst -Recurse -File -Filter '*_sfx_events.bnk' | Select-Object -First 1
+                    $got = ''
+                    if ($null -ne $ev) { $got = (Get-FileHash $ev.FullName -Algorithm SHA256).Hash.ToUpperInvariant() }
+                    Check (($eventsSha.Length -gt 0) -and ($got -eq $eventsSha)) ("{0}/{1} the mod holds the events bank the marker recorded" -f $champ, $skin)
+                }
+            }
+
+            $marker = Join-Path $BridgeDir ("overlay-cache\{0}\{1}\.ok" -f $champ, $skin)
+            $mtext = ''
+            if (Test-Path $marker) { $mtext = Get-Content $marker -Raw }
+            if ($mtext -match '"schema":3' -and $mtext -match '"pairState":"ok"') { $markersOk++ }
+
             $passed++
             $champsSeen.Add($champ) | Out-Null
-            if ($plan.audioSource -eq 'skin') { $ownAudio++ } else { $borrowed++ }
+            if ($rep.source -eq 'mod') { $modEvents++ } else { $gameEvents++ }
+            continue
         }
+
+        if ($rep.state -eq 'same') {
+            $alreadySame++
+            $passed++
+            $champsSeen.Add($champ) | Out-Null
+            $marker = Join-Path $BridgeDir ("overlay-cache\{0}\{1}\.ok" -f $champ, $skin)
+            $mtext = ''
+            if (Test-Path $marker) { $mtext = Get-Content $marker -Raw }
+            if ($mtext -match '"schema":3' -and $mtext -match '"pairState":"same"') { $markersOk++ }
+            Write-Host ("  INFO  {0}/{1} base audio already is the skin bank" -f $champ, $skin)
+            continue
+        }
+
+        if ($rep.reason -eq 'NoTargetAudio') {
+            # Correct by construction: the skin ships no bank of its own, so the game's own
+            # sound is already right and writing a copy would be 2 MB of nothing. Verified,
+            # not skipped - but it must really have written nothing.
+            $wadDir = Join-Path $BridgeDir ('work\mods\sndfix_' + $skin + '\WAD')
+            $snd = Get-ChildItem $wadDir -Filter '*.wad.client' -File -ErrorAction SilentlyContinue
+            if ($null -ne $snd) {
+                Check $false ("{0}/{1} has no bank of its own but a sound mod was left behind" -f $champ, $skin)
+                continue
+            }
+            $marker = Join-Path $BridgeDir ("overlay-cache\{0}\{1}\.ok" -f $champ, $skin)
+            $mtext = ''
+            if (Test-Path $marker) { $mtext = Get-Content $marker -Raw }
+            $okMarker = ($mtext -match '"schema":3') -and ($mtext -match '"pairState":"untouched"') -and ($mtext -match 'NoTargetAudio')
+            Check $okMarker ("{0}/{1} left alone and recorded as such" -f $champ, $skin)
+            if ($okMarker) { $markersOk++ }
+            $noFix++
+            $champsSeen.Add($champ) | Out-Null
+            continue
+        }
+
+        Check $false ("{0}/{1} left the skin untouched: {2}" -f $champ, $skin, $rep.reason)
     }
 }
 
-Check ($passed -ge $TargetPairs) ("verified {0} (champion, skin) pairs" -f $passed)
+$examined = $passed + $noFix
+Check ($examined -ge $TargetPairs) ("examined {0} (champion, skin) pairs" -f $examined)
+Check ($passed -ge 1) ("verified {0} real sound pairs" -f $passed)
+Check (($modEvents + $gameEvents + $alreadySame) -ge 1) 'at least one skin was paired with an events bank'
 Check ($champsSeen.Count -ge $MinChampions) ("spread over {0} champions" -f $champsSeen.Count)
-Check ($ownAudio -ge 1) 'at least one skin shipped its own audio bank'
-Check ($borrowed -ge 1) 'at least one skin borrowed the base bank'
-Write-Host ("  info  skipped {0} pairs without an events bank, {1} attempts" -f $skipped, $attempts)
+Check ($markersOk -ge $examined) ("every overlay recorded its pair ({0}/{1})" -f $markersOk, $examined)
+Write-Host ("  info  {0} from the mod's own events, {1} from the game's, {2} already identical, {3} with no bank of their own, {4} attempts" -f $modEvents, $gameEvents, $alreadySame, $noFix, $attempts)
+
+$added = @()
+if (Test-Path $logPath) { $added = @(Get-Content $logPath | Select-Object -Skip $logStart) }
+Check (@($added | Where-Object { $_ -like '*dropped the mod''s own sfx events bank*' }).Count -eq 0) 'no build strips the mod events bank'
 
 if ($failures.Count -gt 0) {
     (($failures | ForEach-Object { "FAIL: $_" }) -join "`r`n") | Set-Content -Path (Join-Path $OutDir 'red-us1-sound-matrix.txt') -Encoding UTF8
@@ -144,5 +214,5 @@ if ($failures.Count -gt 0) {
     exit 1
 }
 "PASS: $passed pairs over $($champsSeen.Count) champions" | Set-Content -Path (Join-Path $OutDir 'green-us1-sound-matrix.txt') -Encoding UTF8
-Write-Host "probe: sound matrix OK"
+Write-Host 'probe: sound matrix OK'
 exit 0
