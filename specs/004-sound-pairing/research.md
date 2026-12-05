@@ -137,3 +137,26 @@ Akali 84107 暴露了第二种形态：**mod 只带改写过的 `akali_base_sfx_
 因此 `SoundMarker` 增加 `Eval = 2`，`Serialize` 写 `"eval":2`，`CurrentEval()` 校验；
 `CacheMatches` 与 meta 命中判断都要求 `eval` 匹配，否则当作过期重算。重算代价是一次构建（秒级），
 代价远低于"答案错了却永远 cache hit"（实测 84/84002、103/103001、157/157001 三例卡在旧 `ok`）。
+
+## R15 · overlay 里的地图 wad 是 mkoverlay 的附带产物，必须剔除
+
+实测（2026-12-06）：`131\131001` 的 overlay 含 `Diana.wad.client` 135 MB 之外，还有
+`Map11.wad.client` 2,071 MB 与 `Map12.wad.client` 1,320 MB，而该 mod 解包后只有三个文件
+（`diana.skl` / `diana.skn` / `skin0.bin`），**不含任何地图资源**。`mod-tools.exe help` 没有
+排除地图的开关（只有 `--noTFT` / `--ignoreConflict`），所以 16.4 GB 的 overlay 缓存里
+有 9.75 GB 是纯浪费的地图副本。
+
+判据：`work\mods\rose_<skin>\WAD\` 下有 `Map*.wad.client` 才说明 mod 真的改地图；
+否则 overlay 的 `DATA\FINAL\Maps` 整棵删掉，游戏回落自己的地图（runoverlay 只替换
+overlay 里存在的 wad）。落点：`TrimUnneededMapWads(overlayDir, modDir)`，在 mkoverlay
+成功后、写 marker 之前调用。日志：`overlay: dropped N MB of unmodified map wads`。
+
+## R16 · overlay 不再永久缓存（LRU=2）
+
+overlay 是 135 MB–3.4 GB 的副本，但 20–40 s 就能重建。`PruneCaches` 不再按英雄分组
+各留 3–5 个，而是全局按 `LastWriteTimeUtc` 只保留最近 `KeepOverlays = 2` 个（当前用的
+加前一个），其余删除。`live` 同理：`PopulateLive` 现在会删掉不属于当前 overlay 的文件，
+否则每玩一个皮肤就多一份 100–200 MB 的 champion wad 一直遮住游戏。
+
+实测总量：`%LOCALAPPDATA%\Rose` 22.0 GB → **5.65 GB**（overlay-cache 16.4 GB → 239 MB，
+live 462 MB → 107 MB），12 探针仍全绿。

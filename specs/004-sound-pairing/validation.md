@@ -77,3 +77,14 @@ Copy-Item 'D:\cslol\Rose\_internal\rose-cslol\RoseCslol.exe.bak-20261205' `
 | 全量探针 | `run-all.ps1` | 12 passed | 12 passed, 0 failed |
 | 矩阵覆盖 | `probe-sound-matrix.ps1`（24 对 / 6 英雄） | 全部 recorded pair | 24/24 |
 | 提权占用时探针不假红 | Rose 运行中跑 `probe-inject-timing` | `SKIP` 并 `exit 0` | 由 `Clear-ToolHolders`/`Skip-Probe` 保证 |
+
+## 追加验收（2026-12-06 凌晨，缓存瘦身）
+
+| # | 断言 | 证据 |
+|---|---|---|
+| 1 | 重建 `131/131001` 后 overlay 只含 `DATA\FINAL\Champions\Diana.wad.client` | 日志 `overlay: dropped 3,390 MB of unmodified map wads (this mod does not touch maps)` |
+| 2 | mod 自带 `Map*.wad.client` 时不删 | `TrimUnneededMapWads` 首行判据；无此用例的 mod，逻辑保持保守（只删明确无地图的） |
+| 3 | overlay-cache 最多 2 个 | 跑完 matrix 24 对后仅剩 `266\266033`、`99\99001`，合计 239 MB |
+| 4 | live 不再累积 | `live` 从 597 MB 降到 107 MB，只含当前 overlay 的文件 |
+| 5 | 总量 | `%LOCALAPPDATA%\Rose` 22.0 GB → 5.65 GB |
+| 6 | 无回归 | `run-all.ps1` → `probes: 12 passed, 0 failed` |

@@ -593,22 +593,13 @@ class MessageHandler:
             log.debug("[SkinMonitor] No force_base_skins_callback registered")
 
     def _handle_dice_button_click(self, payload: dict) -> None:
-        """Handle dice button click"""
+        """Ignored: this build ships without the random-skin feature.
+
+        The client's own dice button still renders, but clicking it does nothing:
+        the skin you pick is the skin you get, for every game.
+        """
         button_state = payload.get("state", "disabled")
-        log.info(f"[SkinMonitor] Dice button clicked from JavaScript: state={button_state}")
-        
-        try:
-            from ui.core.user_interface import get_user_interface
-            ui = get_user_interface(self.shared_state, self.skin_scraper)
-            
-            if button_state == "disabled":
-                ui._handle_dice_click_disabled()
-            elif button_state == "enabled":
-                ui._handle_dice_click_enabled()
-            else:
-                log.warning(f"[SkinMonitor] Unknown dice button state: {button_state}")
-        except Exception as e:
-            log.error(f"[SkinMonitor] Failed to handle dice button click: {e}")
+        log.info(f"[SkinMonitor] Random skin is disabled in this build, ignoring dice click: state={button_state}")
     
     def _handle_settings_request(self, payload: dict) -> None:
         """Handle settings request"""

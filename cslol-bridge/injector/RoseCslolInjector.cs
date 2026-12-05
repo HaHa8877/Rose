@@ -53,6 +53,9 @@ static class Injector
     // apart. Paying for an overlay build on each of them is what made a match start
     // with the skin from two pages ago, so a pick has to stand still first.
     const int SettleMs = 1200;
+    // An overlay is a 135 MB-3.4 GB copy of a champion (and its maps) that can be rebuilt
+    // in 20-40 s, so the cache keeps the pick in use plus the previous one and no more.
+    const int KeepOverlays = 2;
     static string LastPushed = null;
     // The client re-pushes the same pick every couple of seconds while the player is in
     // champ select, so a repeated complaint is collapsed to one line per revision.
@@ -781,6 +784,7 @@ static class Injector
                         rc, modList, Work, game);
                     return null;
                 }
+                TrimUnneededMapWads(cached, modDir);
                 File.WriteAllText(marker, SoundMarker.Serialize(soundState, sound.Reason, sound.EventsSha, sound.AudioSha, gkey));
 
                 // Rose still reads injection\overlay in a few places; point that path at
@@ -793,6 +797,30 @@ static class Injector
                 return cached;
             } catch (Exception ex) { Log("build failed: {0}", ex.Message); return null; }
         }
+    }
+
+    // mkoverlay re-packs every map wad into the overlay even when the mod never touches a
+    // map: one map is 594 MB - 2.4 GB, so a handful of skins cost 9.75 GB of the 16.4 GB
+    // this cache used to take (measured). The game's own copy is still in place, so an
+    // overlay without a map wad simply falls back to it. A mod that really ships map art
+    // has Map*.wad.client next to its champion wad, and then the copy is left alone.
+    static void TrimUnneededMapWads(string overlayDir, string modDir)
+    {
+        try {
+            string maps = Path.Combine(overlayDir, "DATA", "FINAL", "Maps");
+            if (!Directory.Exists(maps)) return;
+            string wadDir = Path.Combine(modDir, "WAD");
+            if (Directory.Exists(wadDir) && Directory.GetFiles(wadDir, "Map*.wad.client").Length > 0) return;
+
+            long freed = 0;
+            foreach (string f in Directory.GetFiles(maps, "*.wad.client", SearchOption.AllDirectories)) {
+                try { freed += new FileInfo(f).Length; File.Delete(f); } catch { }
+            }
+            try { Directory.Delete(maps, true); } catch { }
+            if (freed > 0) {
+                Log("overlay: dropped {0:N0} MB of unmodified map wads (this mod does not touch maps)", freed / (1024 * 1024));
+            }
+        } catch (Exception ex) { Log("overlay: map trim skipped ({0})", ex.Message); }
     }
 
     // A directory junction is instant, while copying Aatrox's 111 MB overlay took
@@ -1589,18 +1617,18 @@ static class Injector
         var keepChamps = new HashSet<int>();
         foreach (int s in keepSkins) keepChamps.Add(s / 1000);
 
-        // overlay-cache/<champ>/<skin>[-name-<sig>]
+        // overlay-cache/<champ>/<skin>[-name-<sig>]. An overlay is reproducible in 20-40 s
+        // and takes 135 MB-3.4 GB, so it is not kept: only the pick in use and the one
+        // before it stay on disk, and anything else is rebuilt when it is asked for again.
         try {
+            var overlays = new List<string>();
             foreach (string champDir in Directory.GetDirectories(OverlayCache)) {
-                int champ;
-                if (!int.TryParse(Path.GetFileName(champDir), out champ)) continue;
-                int keep = keepChamps.Contains(champ) ? 5 : 3;
-                var dirs = Directory.GetDirectories(champDir);
-                Array.Sort(dirs, delegate (string a, string b) {
-                    return Directory.GetLastWriteTimeUtc(b).CompareTo(Directory.GetLastWriteTimeUtc(a));
-                });
-                for (int i = keep; i < dirs.Length; i++) DropDir(ref freed, ref count, dirs[i]);
+                overlays.AddRange(Directory.GetDirectories(champDir));
             }
+            overlays.Sort(delegate (string a, string b) {
+                return Directory.GetLastWriteTimeUtc(b).CompareTo(Directory.GetLastWriteTimeUtc(a));
+            });
+            for (int i = KeepOverlays; i < overlays.Count; i++) DropDir(ref freed, ref count, overlays[i]);
         } catch (Exception ex) { Log("cache prune: overlay-cache scan failed ({0})", ex.Message); }
 
         // work/mods/{rose,sndfix,namemod}_<skin>
@@ -1759,6 +1787,20 @@ static class Injector
                     } catch { }
                 }
             }
+            // Only the overlay being injected belongs here. Anything left over from an
+            // earlier pick keeps shadowing the game - one 100-200 MB champion wad per
+            // skin that was ever played - so stale files are removed before the swap.
+            try {
+                var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string f in files) keep.Add(Path.Combine(Live, f.Substring(src.Length).TrimStart('\\')));
+                foreach (string old in Directory.GetFiles(Live, "*", SearchOption.AllDirectories)) {
+                    string leaf = Path.GetFileName(old);
+                    if (leaf == ".ok" || leaf == ".fingerprint") continue;
+                    if (keep.Contains(old)) continue;
+                    try { File.Delete(old); } catch (Exception ex) { Log("live swap: {0} busy ({1})", leaf, ex.Message); }
+                }
+            } catch (Exception ex) { Log("live swap: stale scan failed ({0})", ex.Message); }
+
             foreach (string f in files) {
                 string rel = f.Substring(src.Length).TrimStart('\\');
                 string dst = Path.Combine(Live, rel);
