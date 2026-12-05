@@ -66,3 +66,14 @@ Copy-Item 'D:\cslol\Rose\_internal\rose-cslol\RoseCslol.exe.bak-20261205' `
 ```
 
 旧构建会把皮肤 mod 的 events 包删掉（静音的根因），回滚仅用于对比取证。
+
+## 追加验收（2026-12-05 夜间，Eval=2）
+
+| 项 | 命令 | 期望 | 实测 |
+|---|---|---|---|
+| 第二类失配被救回 | `RoseCslol.exe --sound-report 84 84107` | `state ok`、`source mod`、`refsHit 126`、`audioSrcRel …skin103…_sfx_audio.bnk` | 一致 |
+| overlay 真的换了音频 | 解包 `overlay-cache\84\84107\…\Akali.wad.client` | `base/akali_base_sfx_audio.bnk` = 3,448,459 B（=skin103）、`base/akali_base_sfx_events.bnk` = 26,726 B（mod 版） | 一致 |
+| 旧结论不挡新算法 | 任一旧 overlay 的 marker | marker 无 `"eval":2` → 视为过期，重建一次 | `overlay cache stale … the sound pair is complete now, rebuilding` |
+| 全量探针 | `run-all.ps1` | 12 passed | 12 passed, 0 failed |
+| 矩阵覆盖 | `probe-sound-matrix.ps1`（24 对 / 6 英雄） | 全部 recorded pair | 24/24 |
+| 提权占用时探针不假红 | Rose 运行中跑 `probe-inject-timing` | `SKIP` 并 `exit 0` | 由 `Clear-ToolHolders`/`Skip-Probe` 保证 |

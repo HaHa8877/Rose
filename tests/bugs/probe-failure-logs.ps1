@@ -36,6 +36,9 @@ Write-Host 'probe: failure logs'
 if (-not (Test-Path $exe)) { Check 'injector present' $false; Finish 'failure-logs' $outDir }
 if (-not (Test-Path $modTools)) { Check 'mod-tools.exe present' $false; Finish 'failure-logs' $outDir }
 if (Test-Path $backup) { Remove-Item $backup -Force }
+if (-not (Clear-ToolHolders)) {
+    Skip-Probe 'failure logs' 'a Rose-started (elevated) injector is running and cannot be stopped from here'
+}
 
 function LineCount { if (-not (Test-Path $logPath)) { return 0 }; return (Get-Content $logPath -Encoding UTF8).Count }
 function Stop-ToolHolders {

@@ -39,8 +39,9 @@ function Push([int]$champ, [int]$skin) {
 
 Write-Host "probe: inject timing"
 
-Get-Process RoseCslol -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Milliseconds 300
+if (-not (Clear-ToolHolders)) {
+    Skip-Probe 'inject timing' 'a Rose-started (elevated) injector is running and cannot be stopped from here'
+}
 
 # Warm both overlays so the measurement is about swapping, not building.
 & $exe --test $Champion $SkinA | Out-Null

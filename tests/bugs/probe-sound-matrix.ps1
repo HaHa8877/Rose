@@ -13,9 +13,9 @@ A skin whose overlay marker does not record the pair (schema 3) is a failure eve
 bytes are right, because the next run would trust an unverified cache entry.
 #>
 param(
-    [int]$TargetPairs = 10,
+    [int]$TargetPairs = 24,
     [int]$MinChampions = 5,
-    [int]$MaxAttempts = 30,
+    [int]$MaxAttempts = 60,
     [string]$Root,
     [string]$OutDir = (Join-Path $PSScriptRoot 'out')
 )
@@ -81,8 +81,8 @@ foreach ($entry in $pool) {
     $triedHere = 0
     foreach ($f in $entry[1]) {
         if ($passed -ge $TargetPairs -or $attempts -ge $MaxAttempts) { break }
-        # Two skins per champion is enough spread; the rest of a big catalogue is noise.
-        if ($triedHere -ge 2) { break }
+        # Four skins per champion: the first two are often chromas whose bank is byte identical to the base one, and those never exercise the pairing path.
+        if ($triedHere -ge 4) { break }
         $triedHere++
         $skin = [int]$f.BaseName
         $attempts++

@@ -161,11 +161,17 @@ namespace RoseCslol
     static class SoundMarker
     {
         public const int Schema = 3;
+        // Bumped whenever the pairing *rules* change. A verdict is only worth caching if
+        // it was reached by the rules in force now: the first ship could not pair a
+        // renumbered custom skin with the game bank its author targeted, and those
+        // "untouched"/"same" markers were indistinguishable from correct ones.
+        public const int Eval = 2;
 
         public static string Serialize(string pairState, string reason, string eventsSha, string audioSha, string gameWad)
         {
             var sb = new StringBuilder();
             sb.Append("{\"schema\":").Append(Schema)
+              .Append(",\"eval\":").Append(Eval)
               .Append(",\"pairState\":\"").Append(pairState)
               .Append("\",\"reason\":\"").Append(reason)
               .Append("\",\"eventsSha\":\"").Append(eventsSha ?? "")
@@ -189,6 +195,18 @@ namespace RoseCslol
             reason = Field(json, "reason") ?? "None";
             gameWad = Field(json, "gameWad");
             return !string.IsNullOrEmpty(pairState);
+        }
+
+        // True only for a document written by the current pairing rules; a marker or a
+        // sndfix metadata file from an older evaluator has to be recomputed, even when its
+        // schema looks readable.
+        public static bool CurrentEval(string path)
+        {
+            try {
+                if (!File.Exists(path)) return false;
+                string json = File.ReadAllText(path);
+                return json.IndexOf("\"eval\":" + Eval, StringComparison.Ordinal) >= 0;
+            } catch { return false; }
         }
 
         // "<size>:<lastWriteTicks>" of the game's own champion wad: a patch changes it, and

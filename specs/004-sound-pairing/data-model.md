@@ -122,3 +122,12 @@ pairOk(events, audio)  ⇔  mediaTotal(audio) > 0  ∧  |u32In(events) ∩ media
 
 退出码：`0` = `ok`/`same`（可以正常出声）；`4` = `untouched`（无修复）；`2` = 输入不可用（皮肤缺失/wad 缺失）。
 
+
+## 版本化字段 `eval`
+
+```json
+{"schema":3,"eval":2,"pairState":"ok","reason":"None","source":"mod", …}
+```
+
+`eval` 记录**判定算法的版本**，与 `schema`（文件格式版本）分开：
+`schema` 变了读不出来，`eval` 变了读得出来但不能信。任一不匹配即视为过期并重算（见 research R14）。

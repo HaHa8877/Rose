@@ -113,3 +113,27 @@ Aatrox 的**游戏原版** base 对（events 30,821 B + audio 1,952,251 B）本�
 - **V3**：266/266033 返回 `same` 且 `sndfix_266033` 不生成（旧的 1,952,587 B 副本应消失）。
 - **V4**：`live` 指纹不符时清空并重建，注入仍成功。
 
+
+## R13 第二类失配：mod 自带改写 events、音频在游戏的另一个编号里（2026-12-05 追加）
+
+Aatrox 266033 与 Yone 777065 都属于"mod 同时带 events 与 audio"的形态，按编号猜一次就够。
+Akali 84107 暴露了第二种形态：**mod 只带改写过的 `akali_base_sfx_events.bnk`（26,726 B），不带任何 audio**。
+
+- 它的 `rose_sounds.json` 把 `Skin103/Akali_Skin103_SFX_audio.bnk` 复制到 `Base/…`，即作者要的音频是**游戏 wad 里 skin103 的那份**（3,448,459 B，sha 不记，走内容判定）。
+- 实测该 events（sha `91EDA5E45BD2D3AA5A08294A346113BE799EEE0A1A18CCCF3BE522DAFA84E790`）对 skin103 audio = `126/126`，对 skin102/09/61 = `0/131`、`0/157`、`0/149`。
+- 旧 `ResolveAudioSource` 只找 `skins/skin107/…`（按皮肤编号），找不到就 `untouched/NoTargetAudio` —— 把作者写明的配对整对丢掉，overlay 变成"改写 events + 原版 base audio"，必然全哑。
+- 同 bundle 的父皮肤 84103 返回 `ok/source=mod/126/126`，说明同一个 events bank 在正确编号下是成立的，只有 107 因编号不同被拒。
+
+**结论（R1 的补充）**：不能按编号推断音频源；应"枚举候选 × 全覆盖判定"：
+1. 音频候选 = 精确名（`_skin<NN>_sfx_audio.bnk`）优先，其后索引里所有 `*_sfx_audio.bnk`。
+2. events 候选 = mod 自带优先（`source=mod`），再退到游戏 `_skin<NN>_sfx_events.bnk`（`source=game-skin`），最后一手 `SiblingEvents()`（把 audio 名里的 `_sfx_audio` 换成 `_sfx_events`）。
+3. 交叉判定，**第一个 126/126（即 mediaTotal 全命中）即接受**；全不中则保留命中数最高者用于报告（`MediaMismatch`）。
+
+## R14 结论版本化（Eval）
+
+判定算法本身会改（R13 就是一次改写），而 marker/meta 里存的是**上一版算法的结论**。旧结论与新的正确结论在文本上不可区分：
+`untouched/NoTargetAudio`（旧）与 `ok`（新）都是合法字符串，缓存只能看到"文件没变"。
+
+因此 `SoundMarker` 增加 `Eval = 2`，`Serialize` 写 `"eval":2`，`CurrentEval()` 校验；
+`CacheMatches` 与 meta 命中判断都要求 `eval` 匹配，否则当作过期重算。重算代价是一次构建（秒级），
+代价远低于"答案错了却永远 cache hit"（实测 84/84002、103/103001、157/157001 三例卡在旧 `ok`）。

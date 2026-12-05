@@ -1068,7 +1068,8 @@ static class Injector
             if (File.Exists(cachedWad) && File.Exists(metaPath)) {
                 try {
                     string meta = File.ReadAllText(metaPath, Encoding.UTF8);
-                    bool fresh = meta.IndexOf("\"schema\":" + SoundMarker.Schema, StringComparison.OrdinalIgnoreCase) >= 0
+                    bool fresh = SoundMarker.CurrentEval(metaPath)
+                              && meta.IndexOf("\"schema\":" + SoundMarker.Schema, StringComparison.OrdinalIgnoreCase) >= 0
                               && meta.IndexOf("\"pairState\":\"ok\"", StringComparison.OrdinalIgnoreCase) >= 0
                               && meta.IndexOf("\"modWadLength\":" + modLength, StringComparison.OrdinalIgnoreCase) >= 0;
                     if (fresh) {
@@ -1177,6 +1178,7 @@ static class Injector
             try { File.Delete(tmpWad); } catch { }
 
             File.WriteAllText(metaPath, "{\"schema\":" + SoundMarker.Schema
+                + ",\"eval\":" + SoundMarker.Eval
                 + ",\"pairState\":\"ok\",\"reason\":\"None\""
                 + ",\"source\":\"" + pair.Source + "\""
                 + ",\"eventsRel\":\"" + (pair.EventsRel ?? "") + "\""
@@ -1209,69 +1211,79 @@ static class Injector
         int num = skinId % 1000;
         if (num <= 0) { pair.State = "untouched"; pair.Reason = "BaseSkin"; return pair; }
 
-        string audioSource;
-        string skinAudioRel = ResolveAudioSource(index, low, num, out audioSource);
-        if (skinAudioRel == null || audioSource == "base") {
-            // "No skin bank" means the skin keeps the game's own sound, which is correct
-            // audio: there is nothing to pair and nothing to write. The base bank is only
-            // a fallback for the source, so it must not be reported as a verified pair.
+        // Every audio bank this champion ships is a candidate provider, not just the one
+        // whose number matches the skin id: a custom skin is often renumbered, and its
+        // author rewrites the base events to address the skin it was really made from
+        // (Akali 84107 asks for skin103's 126 media ids). Guessing one name made those
+        // skins silent while the pair was sitting in the game's own wad.
+        var audioOrder = AudioCandidates(index, low, num);
+        if (audioOrder.Count == 0) {
             pair.State = "untouched";
             pair.Reason = "NoTargetAudio";
             return pair;
         }
         string baseAudioRel = index.FindExactName(low + "_base_sfx_audio.bnk");
         if (baseAudioRel == null) {
-            string dir0 = skinAudioRel.Contains("/") ? skinAudioRel.Substring(0, skinAudioRel.LastIndexOf('/')) : "";
+            string dir0 = audioOrder[0].Contains("/") ? audioOrder[0].Substring(0, audioOrder[0].LastIndexOf('/')) : "";
             baseAudioRel = ChampionBankIndex.Normalize((dir0.Length > 0 ? dir0 + "/" : "") + low + "_base_sfx_audio.bnk");
         }
-        pair.AudioRel = baseAudioRel;
-        pair.AudioSrcRel = ChampionBankIndex.Normalize(skinAudioRel);
-        pair.AudioSrcAbs = index.AbsolutePath(skinAudioRel);
-        pair.AudioAbs = index.AbsolutePath(baseAudioRel);
-        pair.AudioSha = WwiseBank.Sha256File(pair.AudioSrcAbs);
+        string baseAbs = index.AbsolutePath(baseAudioRel);
+        string shaBase = WwiseBank.Sha256File(baseAbs);
 
-        // Same slot, or byte identical banks: the base audio already is what this skin
-        // plays, so a copy would be 2 MB of nothing (Aatrox 266033 is byte identical).
-        string shaBase = WwiseBank.Sha256File(pair.AudioAbs);
-        bool sameSlot = string.Equals(ChampionBankIndex.Normalize(skinAudioRel),
-                                      ChampionBankIndex.Normalize(baseAudioRel), StringComparison.OrdinalIgnoreCase);
-        if (sameSlot || (pair.AudioSha.Length > 0 && pair.AudioSha == shaBase)) {
+        // Events candidates, in the order the paired pair is most likely to be found:
+        // the skin mod's own rewritten bank first (that is what research R1 measured),
+        // then the game's bank for that number (a pure recolour mod ships none).
+        var events = new List<string[]>();
+        string modScan = champWad == null ? null : EnsureModScan(skinId, champWad);
+        string modEventsRel = modScan == null ? null : FirstSuffix(modScan, "_sfx_events.bnk");
+        if (modEventsRel != null) {
+            string abs = Path.Combine(modScan, modEventsRel.Replace('/', '\\'));
+            if (File.Exists(abs)) events.Add(new[] { abs, ChampionBankIndex.Normalize(modEventsRel), "mod" });
+        }
+        string skinEventsRel = index.FindBySuffix("_skin" + num.ToString("D2") + "_sfx_events.bnk");
+        if (skinEventsRel != null) events.Add(new[] { index.AbsolutePath(skinEventsRel), skinEventsRel, "game-skin" });
+
+        SoundPair best = null;
+        foreach (string[] ev in events) {
+            foreach (string audioRel in audioOrder) {
+                SoundPair cand = SoundPairing.ClassifyFiles(ev[0], index.AbsolutePath(audioRel), ev[2]);
+                cand.EventsRel = ev[1];
+                cand.EventsAbs = ev[0];
+                if (best == null || cand.RefsHit > best.RefsHit) { best = cand; best.AudioRel = audioRel; best.AudioAbs = index.AbsolutePath(audioRel); }
+                if (cand.State != "ok") continue;
+                return Accept(pair, cand, audioRel, baseAudioRel, baseAbs, shaBase);
+            }
+        }
+
+        // Last resort: a bank that ships both halves under one number (mythic/jade shared
+        // banks). Only pairs whose events sibling exists are worth measuring.
+        foreach (string audioRel in audioOrder) {
+            string sib = SiblingEvents(index, audioRel);
+            if (sib == null) continue;
+            SoundPair cand = SoundPairing.ClassifyFiles(index.AbsolutePath(sib), index.AbsolutePath(audioRel), "game-skin");
+            cand.EventsRel = sib;
+            cand.EventsAbs = index.AbsolutePath(sib);
+            if (best == null || cand.RefsHit > best.RefsHit) { best = cand; best.AudioRel = audioRel; best.AudioAbs = index.AbsolutePath(audioRel); }
+            if (cand.State == "ok") return Accept(pair, cand, audioRel, baseAudioRel, baseAbs, shaBase);
+        }
+
+        string skinAudioSame = index.FindExactName(low + "_skin" + num.ToString("D2") + "_sfx_audio.bnk");
+        if (skinAudioSame != null && string.Equals(skinAudioSame, baseAudioRel, StringComparison.OrdinalIgnoreCase)) {
             pair.State = "same";
             pair.Reason = "IdenticalBytes";
             return pair;
-        }
-
-        // Candidate half of the pair #1: the events bank the skin mod ships. It is
-        // measured, never assumed - that is the whole point of research R1.
-        string modScan = champWad == null ? null : EnsureModScan(skinId, champWad);
-        string modEventsRel = modScan == null ? null : FirstSuffix(modScan, "_sfx_events.bnk");
-        string modEventsAbs = modEventsRel == null ? null
-            : Path.Combine(modScan, modEventsRel.Replace('/', '\\'));
-
-        // Candidate #2: the game's own events bank for that skin number, used when the mod
-        // ships none (a pure recolour mod, for instance).
-        string skinEventsRel = index.FindBySuffix("_skin" + num.ToString("D2") + "_sfx_events.bnk");
-        string gameEventsAbs = skinEventsRel == null ? null : index.AbsolutePath(skinEventsRel);
-
-        SoundPair best = null;
-        if (modEventsAbs != null && File.Exists(modEventsAbs)) {
-            best = SoundPairing.ClassifyFiles(modEventsAbs, pair.AudioSrcAbs, "mod");
-            best.EventsRel = ChampionBankIndex.Normalize(modEventsRel);
-            best.EventsAbs = modEventsAbs;
-        }
-        if (gameEventsAbs != null && File.Exists(gameEventsAbs) && (best == null || best.State != "ok")) {
-            var alt = SoundPairing.ClassifyFiles(gameEventsAbs, pair.AudioSrcAbs, "game-skin");
-            alt.EventsRel = ChampionBankIndex.Normalize(skinEventsRel);
-            alt.EventsAbs = gameEventsAbs;
-            // Report the candidate that came closest when neither is complete, so the log
-            // names the bank that actually failed instead of a vague "no pair".
-            if (best == null || alt.RefsHit > best.RefsHit) best = alt;
         }
         if (best == null) {
             pair.State = "untouched";
             pair.Reason = "NoEventsAnywhere";
             return pair;
         }
+        // Report the candidate that came closest, so the log names the bank that failed.
+        pair.AudioSrcRel = ChampionBankIndex.Normalize(best.AudioRel);
+        pair.AudioSrcAbs = best.AudioAbs;
+        pair.AudioAbs = baseAbs;
+        pair.AudioSha = best.AudioSha;
+        pair.AudioRel = baseAudioRel;
         pair.Source = best.Source;
         pair.EventsRel = best.EventsRel;
         pair.EventsAbs = best.EventsAbs;
@@ -1283,12 +1295,66 @@ static class Injector
         return pair;
     }
 
+    // Every audio bank of the champion, the one matching the skin number first: the
+    // provider is decided by measurement, and the order only breaks ties.
+    static List<string> AudioCandidates(ChampionBankIndex index, string low, int num)
+    {
+        var list = new List<string>();
+        string pref = low + "_skin" + num.ToString("D2") + "_sfx_audio.bnk";
+        string exact = index.FindExactName(pref);
+        if (exact != null) list.Add(exact);
+        foreach (string rel in index.Paths()) {
+            if (!rel.EndsWith("_sfx_audio.bnk", StringComparison.OrdinalIgnoreCase)) continue;
+            if (exact != null && string.Equals(rel, exact, StringComparison.OrdinalIgnoreCase)) continue;
+            list.Add(rel);
+        }
+        return list;
+    }
+
+    // "<...>_sfx_audio.bnk" and "<...>_sfx_events.bnk" sit in the same folder with the
+    // same prefix, so a bank that ships both halves is its own pair.
+    static string SiblingEvents(ChampionBankIndex index, string audioRel)
+    {
+        if (audioRel == null) return null;
+        string stem = audioRel.Substring(0, audioRel.Length - "_sfx_audio.bnk".Length);
+        string want = stem + "_sfx_events.bnk";
+        long size;
+        return index.TryGet(want, out size) ? want : null;
+    }
+
+    static SoundPair Accept(SoundPair pair, SoundPair cand, string audioRel, string baseAudioRel,
+                            string baseAbs, string shaBase)
+    {
+        pair.AudioRel = baseAudioRel;
+        pair.AudioAbs = baseAbs;
+        pair.AudioSrcRel = ChampionBankIndex.Normalize(audioRel);
+        pair.AudioSrcAbs = cand.AudioAbs;
+        pair.AudioSha = cand.AudioSha;
+        pair.Source = cand.Source;
+        pair.EventsRel = cand.EventsRel;
+        pair.EventsAbs = cand.EventsAbs;
+        pair.EventsSha = cand.EventsSha;
+        pair.RefsHit = cand.RefsHit;
+        pair.MediaTotal = cand.MediaTotal;
+        // Byte identical to the base slot: the copy would be megabytes of nothing.
+        if (pair.AudioSha.Length > 0 && pair.AudioSha == shaBase) {
+            pair.State = "same";
+            pair.Reason = "IdenticalBytes";
+            return pair;
+        }
+        pair.State = "ok";
+        pair.Reason = "None";
+        return pair;
+    }
+
     // A marker is only as good as the pair behind it: an overlay built from a half pair is
     // the bug this feature exists for, so the marker is parsed, not string-matched, and it
     // is invalidated when the game's own wad changed.
     static bool CacheMatches(string marker, string cached, int skinId, string gameWadKey)
     {
         if (!File.Exists(marker) || !Directory.Exists(Path.Combine(cached, "DATA"))) return false;
+        // A verdict from an older evaluator is not evidence: recompute it.
+        if (!SoundMarker.CurrentEval(marker)) return false;
         string state, reason, markerGame;
         if (!SoundMarker.TryRead(marker, out state, out reason, out markerGame)) return false;
         if (!string.IsNullOrEmpty(gameWadKey) && !string.IsNullOrEmpty(markerGame) && markerGame != gameWadKey) {

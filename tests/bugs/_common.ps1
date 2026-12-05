@@ -1,4 +1,4 @@
-﻿# Shared helpers for the 002 probes. Dot-source this file.
+# Shared helpers for the 002 probes. Dot-source this file.
 $ErrorActionPreference = 'Stop'
 if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
 $BridgeDir = Join-Path $env:LOCALAPPDATA 'Rose\cslol-bridge'
@@ -25,6 +25,23 @@ function Get-LastLog([int]$n = 40) {
     return @(Get-Content $p -Tail $n)
 }
 $script:Results = New-Object System.Collections.ArrayList
+
+# A probe that rewrites the tool folder needs it to itself. Rose starts the injector
+# elevated, and an elevated process cannot be stopped from here, so the honest answer is
+# to skip and say why instead of failing on "access is denied".
+function Clear-ToolHolders {
+    foreach ($p in @(Get-Process RoseCslol, Rose -ErrorAction SilentlyContinue)) {
+        try { [void]$p.Kill() } catch { return $false }
+    }
+    Start-Sleep -Milliseconds 300
+    return (@(Get-Process RoseCslol, Rose -ErrorAction SilentlyContinue).Count -eq 0)
+}
+function Skip-Probe([string]$Probe, [string]$Why) {
+    Write-Host ("  SKIP  " + $Why)
+    Write-Host ("probe: {0} SKIPPED" -f $Probe)
+    exit 0
+}
+
 function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
     [void]$script:Results.Add([pscustomobject]@{ Name = $Name; Ok = $Ok; Detail = $Detail })
     $tag = if ($Ok) { 'PASS' } else { 'FAIL' }

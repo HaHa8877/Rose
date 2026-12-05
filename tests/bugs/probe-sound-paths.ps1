@@ -1,4 +1,4 @@
-﻿# Sound fix probe 1 (003 T011): the audio entry must keep the game's real path.
+# Sound fix probe 1 (003 T011): the audio entry must keep the game's real path.
 #
 # Red on the pre-003 injector: it flattened the champion wad into one folder and then
 # wrote every bank under a literal assets/sounds/.../skins/base/ path, so a skin that
@@ -70,26 +70,53 @@ if (Test-Path $sndfix) {
 $indexFile = Join-Path $bridge 'work\game\aatrox\index.json'
 Check (Test-Path $indexFile) "champion bank index.json exists (paths are not flattened)"
 
-# --- case 2: a skin with no audio of its own must be left completely alone --------
-# 004: copying the base bank onto its own slot changes nothing (the bytes already are
-# the base bank), so the correct behaviour is to build no sound mod at all and say so.
+# --- case 2: the disk never disagrees with the verdict -----------------------------
+# 004 used to answer "the skin ships no bank, so leave it alone". That heuristic was
+# wrong for renumbered custom skins: Akali 84106 ships a rewritten base events bank and
+# asks for skin103's 126 media ids, so it is a real pair. What must always hold is the
+# invariant: an untouched verdict writes nothing, an ok verdict writes a bank that
+# actually completes the pair.
 $logPath = Join-Path $bridge 'injector.log'
 $before = 0
 if (Test-Path $logPath) { $before = (Get-Content $logPath).Count }
 & $exe --test $ChampWithoutAudio $SkinWithoutAudio | Out-Null
 $tail = @()
 if (Test-Path $logPath) { $tail = @(Get-Content $logPath | Select-Object -Skip $before) }
-
+$report2 = (& $exe --sound-report $ChampWithoutAudio $SkinWithoutAudio | Out-String).Trim() | ConvertFrom-Json
 $sndfix2 = Get-SoundWad $SkinWithoutAudio
-Check ($null -eq $sndfix2) "no sound mod is built for $SkinWithoutAudio (it ships no bank)"
 
-$said = @($tail | Where-Object { $_ -like "*ships no sfx audio bank, leaving the game's own sound alone*" })
-Check ($said.Count -ge 1) ("the reason is logged, not guessed ({0} line(s))" -f $said.Count)
+if ($report2.state -eq 'untouched') {
+    Check ($null -eq $sndfix2) "an untouched verdict builds no sound mod for $SkinWithoutAudio"
+    $said = @($tail | Where-Object { $_ -like '*soundfix:*' })
+    Check ($said.Count -ge 1) ("the verdict is logged, not guessed ({0} line(s))" -f $said.Count)
+    $marker = Join-Path $bridge ("overlay-cache\{0}\{1}\.ok" -f $ChampWithoutAudio, $SkinWithoutAudio)
+    $mtext = ''
+    if (Test-Path $marker) { $mtext = Get-Content $marker -Raw }
+    Check (($mtext -match '"schema":3') -and ($mtext -match '"pairState":"untouched"') -and ($mtext -match [regex]::Escape($report2.reason))) "the marker records the untouched pair (schema 3, reason $($report2.reason))"
+} else {
+    Check ($null -ne $sndfix2) "an ok verdict builds a sound mod for $SkinWithoutAudio"
+    if ($null -ne $sndfix2) {
+        $entries = Get-WadEntries $sndfix2 ('case2-' + $SkinWithoutAudio)
+        $base = $entries | Where-Object { $_ -like "*/skins/base/*_base_sfx_audio.bnk" }
+        Check ($null -ne $base) "the ok verdict fills the base audio slot for $SkinWithoutAudio"
+    }
+    $marker = Join-Path $bridge ("overlay-cache\{0}\{1}\.ok" -f $ChampWithoutAudio, $SkinWithoutAudio)
+    $mtext = ''
+    if (Test-Path $marker) { $mtext = Get-Content $marker -Raw }
+    Check (($mtext -match '"schema":3') -and ($mtext -match '"pairState":"ok"')) "the marker records the ok pair (schema 3)"
+}
 
-$marker = Join-Path $bridge ("overlay-cache\{0}\{1}\.ok" -f $ChampWithoutAudio, $SkinWithoutAudio)
-$mtext = ''
-if (Test-Path $marker) { $mtext = Get-Content $marker -Raw }
-Check (($mtext -match '"schema":3') -and ($mtext -match '"pairState":"untouched"') -and ($mtext -match 'NoTargetAudio')) "the marker records the untouched pair (schema 3)"
+# The oracle must reject a bank from another champion: ids never line up, so a wrong
+# provider can never be mistaken for a pair.
+if ($null -ne $sndfix2) {
+    $evBank = Get-ChildItem (Join-Path $bridge 'work\modscan-mod') -Recurse -Filter '*_sfx_events.bnk' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -like ('*' + $SkinWithoutAudio + '*') } | Select-Object -First 1
+    $wrong = Get-ChildItem (Join-Path $bridge 'work\game\aatrox') -Recurse -Filter '*skin33_sfx_audio.bnk' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $evBank -and $null -ne $wrong) {
+        $neg = (& $exe --pair-check $evBank.FullName $wrong.FullName | Out-String).Trim() | ConvertFrom-Json
+        Check ($neg.state -ne 'ok') "a bank from another champion is rejected ($($neg.reason))"
+    }
+}
 
 $report = Join-Path $out 'red-us1-sound-paths.txt'
 if ($failures.Count -gt 0) {

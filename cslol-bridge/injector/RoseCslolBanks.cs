@@ -74,6 +74,15 @@ sealed class ChampionBankIndex
         return null;
     }
 
+    // Every indexed path, so a pairing pass can try all plausible providers instead of
+    // betting on one guessed name (a mod may ask for a skin number it does not own).
+    public List<string> Paths()
+    {
+        var list = new List<string>(_files.Keys);
+        list.Sort(StringComparer.Ordinal);
+        return list;
+    }
+
     public int CountBySuffix(string suffix)
     {
         int n = 0;
