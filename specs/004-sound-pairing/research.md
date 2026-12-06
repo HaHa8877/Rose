@@ -160,3 +160,34 @@ overlay 是 135 MB–3.4 GB 的副本，但 20–40 s 就能重建。`PruneCache
 
 实测总量：`%LOCALAPPDATA%\Rose` 22.0 GB → **5.65 GB**（overlay-cache 16.4 GB → 239 MB，
 live 462 MB → 107 MB），12 探针仍全绿。
+
+## R17 - the overlay has to exist before the match starts (2026-12-06)
+
+Symptom: a match with Orianna 61040 loaded without the skin even though `injector.log`
+said `injected champ=61 skin=61040`, and `core.log` had no `redirected wad:` line at all.
+
+Timeline from that run: push at 11:38:16, sound fix at 11:38:25, overlay + map trim done
+at 11:38:48 - while `GameLogs/2026-12-06T11-38-29` shows the game itself started at
+11:38:29. `mod-tools runoverlay` only hooks a game that is not running yet: started after
+the match it prints `Status: Waiting for league match to start` and exits 0 immediately
+(reproduced by hand against the same `live` directory). So the build won the log and lost
+the match.
+
+Two changes:
+
+* `WarmOverlay(championId)` - the bridge names the champion on hover, long before a skin
+  is confirmed, and `historic.json` already remembers what the player used for it. The
+  overlay is built right there, so the push normally finds it in the cache. Building is
+  the same `BuildBaseOverlay` call the injection path makes; it locks and caches, so
+  nothing is built twice.
+* `StartInjector` watches the runoverlay it started: an exit within 4 s while
+  `_gameLive` is false is logged as `injector exited early (code 0): the game was already
+  running, nothing was hooked` and remembered in `_earlyExitAt`. While the game process is
+  actually up, a restart inside 30 s is refused instead of spinning; with no game process
+  there is nothing to wait for and the next attempt runs normally.
+
+Probe fix that came with it: `probe-inject-timing` warmed both overlays before starting
+the injector, and the injector's start-up prune (LRU 2) then deleted the one pick B needed;
+the warm-up now runs after the injector is up. It also matches log lines by their own
+timestamp instead of a line offset, because Rose, the warmed builds and the probe all
+append to `injector.log` at the same time.

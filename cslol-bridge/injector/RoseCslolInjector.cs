@@ -926,6 +926,7 @@ static class Injector
                 string champ = ChampionName(championId);
                 if (champ == null) { Log("prefetch: no name for champion {0}", championId); return; }
                 if (EnsureChampionBanks(champ) != null) Log("prefetch: champion {0} ({1}) ready", championId, champ);
+                WarmOverlay(championId);
             } catch (Exception ex) { Log("prefetch failed: {0}", ex.Message); }
         });
         th.IsBackground = true;
@@ -933,6 +934,30 @@ static class Injector
     }
 
     static int _warmedChamp;
+    static int _warmedOverlay;
+
+    // Building the overlay is the other half of the injection bill: mkoverlay rewrites the
+    // champion wad (20-25 s on this machine) and the match starts ~13 s after the push, so
+    // the build finished after the game was already loading its wads and runoverlay had
+    // nothing left to hook. Hovering the champion already names it, and historic.json
+    // remembers what the player picked for it last time, so the overlay is built right
+    // there - long before the skin is confirmed. BuildBaseOverlay caches and locks, so this
+    // is the same work the injection path would do, only earlier.
+    static void WarmOverlay(int championId)
+    {
+        if (championId <= 0 || _warmedOverlay == championId) return;
+        _warmedOverlay = championId;
+        try {
+            int skin = 0;
+            var hist = ReadHistoric();
+            if (!hist.TryGetValue(championId, out skin) || skin <= 0 || skin % 1000 == 0) {
+                Log("prefetch overlay: no remembered skin for champion {0}", championId);
+                return;
+            }
+            string ov = BuildOverlay(championId, skin);
+            if (ov != null) Log("prefetch overlay: champion {0} skin {1} ready", championId, skin);
+        } catch (Exception ex) { Log("prefetch overlay failed: {0}", ex.Message); }
+    }
 
     static string ChampionName(int championId)
     {
@@ -1830,6 +1855,16 @@ static class Injector
             return 0;
         }
         KillStrays();
+        // runoverlay only hooks a game that is not running yet: started after the match,
+        // it prints "Waiting for league match to start" and exits 0 at once, which used to
+        // be logged as a successful injection. Remember that miss and refuse to spin on it -
+        // but only while the game really is up, otherwise there is nothing to wait for and
+        // the next attempt should simply run.
+        double sinceMiss = (DateTime.UtcNow - _earlyExitAt).TotalSeconds;
+        if (sinceMiss < 30 && IsGameRunning()) {
+            Log("injector: not restarting, runoverlay exited early {0:N0}s ago (the game had already started)", sinceMiss);
+            return 0;
+        }
         var psi = new ProcessStartInfo(ModTools, string.Format("runoverlay \"{0}\" \"{1}\" --game:\"{2}\" --opts:configless", overlay, cfg, game));
         psi.WorkingDirectory = ToolsDir;
         psi.UseShellExecute = false; psi.CreateNoWindow = true;
@@ -1846,7 +1881,23 @@ static class Injector
         p.Start();
         p.BeginOutputReadLine(); p.BeginErrorReadLine();
         Log("injector pid={0} overlay={1}", p.Id, overlay);
+        var watch = new Thread(delegate () {
+            try {
+                if (p.WaitForExit(4000) && !_gameLive) {
+                    _earlyExitAt = DateTime.UtcNow;
+                    Log("injector exited early (code {0}): the game was already running, nothing was hooked", p.ExitCode);
+                }
+            } catch { }
+        });
+        watch.IsBackground = true; watch.Start();
         return p.Id;
+    }
+
+    static DateTime _earlyExitAt = DateTime.MinValue;
+
+    static bool IsGameRunning()
+    {
+        try { return Process.GetProcessesByName("League of Legends").Length > 0; } catch { return false; }
     }
 
     static int NewestLocalSkin(int championId)

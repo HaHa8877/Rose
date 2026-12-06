@@ -43,9 +43,6 @@ if (-not (Clear-ToolHolders)) {
     Skip-Probe 'inject timing' 'a Rose-started (elevated) injector is running and cannot be stopped from here'
 }
 
-# Warm both overlays so the measurement is about swapping, not building.
-& $exe --test $Champion $SkinA | Out-Null
-& $exe --test $Champion $SkinB | Out-Null
 
 $before = (Lines $logPath).Count
 $proc = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
@@ -55,6 +52,11 @@ for ($i = 0; $i -lt 40; $i++) {
     try { Invoke-RestMethod -Uri "http://127.0.0.1:47312/?champ=0" -TimeoutSec 2 | Out-Null; $ok = $true; break } catch { }
 }
 Check $ok 'push server answered on 127.0.0.1:47312'
+
+# Warm both overlays after the injector is up: its start-up prune keeps only the two most
+# recent overlays, so warming first let it delete the one pick B needed.
+& $exe --test $Champion $SkinA | Out-Null
+& $exe --test $Champion $SkinB | Out-Null
 
 if ($ok) {
     $results = @()
@@ -66,12 +68,20 @@ if ($ok) {
         Check ($reply -like 'ok*' -or $reply -like 'queued*' -or $reply -like 'already*') ("push {0} accepted (reply: {1})" -f $label, $reply)
 
         $ms = -1
+        $t0 = (Get-Date).AddSeconds(-3)
         for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Milliseconds 200
-            $tail = @(Lines $logPath | Select-Object -Skip $startMark)
-            $hit = $tail | Where-Object { $_ -match ("injected champ=" + $Champion + " skin=" + $skin + " in (\d+) ms") } | Select-Object -Last 1
-            if ($hit -and ($hit -match "in (\d+) ms")) { $ms = [int]$Matches[1]; break }
-            if ($tail | Where-Object { $_ -like '*live overlay swapped*' -and $_ -like ("*skin=" + $skin + "*") }) { $ms = 0; break }
+            # Rose, the warmed --test builds and this injector all append to the same file,
+            # so line numbers shift under us. Match on the line's own timestamp instead.
+            $tail = @(Lines $logPath | Select-Object -Last 120)
+            foreach ($line in $tail) {
+                if ($line -notmatch '^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)') { continue }
+                $ts = [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd HH:mm:ss', $null)
+                if ($ts -lt $t0) { continue }
+                if ($line -match ("injected champ=" + $Champion + " skin=" + $skin + " in (\d+) ms")) { $ms = [int]$Matches[1]; break }
+                if ($line -like '*live overlay swapped*' -and $line -like ("*skin=" + $skin + "*")) { $ms = 0; break }
+            }
+            if ($ms -ge 0) { break }
         }
         $results += , @($label, $skin, $ms)
     }
@@ -94,3 +104,4 @@ if ($failures.Count -gt 0) {
 "PASS" | Set-Content -Path (Join-Path $OutDir 'green-us2-timing.txt') -Encoding UTF8
 Write-Host "probe: inject timing OK"
 exit 0
+
