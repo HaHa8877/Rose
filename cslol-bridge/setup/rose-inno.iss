@@ -1,4 +1,4 @@
-﻿;  Rose 换肤版 1.5.10 —— Inno Setup 脚本（单文件 setup.exe）
+;  Rose 换肤版 1.5.10 —— Inno Setup 脚本（单文件 setup.exe）
 ;  由 build-inno.ps1 调用，可用 -SRC / -OUT / -VER 覆盖默认值。
 ;  生产/测试分离：test/tests/__pycache__/.git/config/datastore/logs/overlay
 ;  以及 *.py *.cs *.log *test* *.bak* selftest.ps1 等开发文件一律不进包。
@@ -71,6 +71,10 @@ Source: "{#Src}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion r
 ; Rose 会在这些目录里写运行时数据
 Name: "{app}\_internal\config"; Permissions: users-modify
 Name: "{app}\_internal\datastore"; Permissions: users-modify
+; The launcher rewrites hashes.game.txt when the game patches, and it writes a
+; sidecar next to it first; without this the update fails on an account that
+; cannot write into Program Files.
+Name: "{app}\_internal\injection\tools"; Permissions: users-modify
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
