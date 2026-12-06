@@ -685,6 +685,13 @@ class InjectionManager:
                 try:
                     self._ensure_initialized()
                     log.info("[INJECT] Background initialization completed - injection system ready")
+                    # Keep the injector alive from now on instead of only at champ select.
+                    # It is what builds the overlays, and its idle prefetcher needs to be
+                    # running to build the skins Rose remembers before they are picked.
+                    try:
+                        self.injector.overlay_manager.start_patcher_early()
+                    except Exception as exc:
+                        log.warning(f"[INJECT] Could not start the injector early: {exc}")
                 except Exception as e:
                     log.error(f"[INJECT] Background initialization failed: {e}")
             
