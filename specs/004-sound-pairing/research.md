@@ -191,3 +191,30 @@ the injector, and the injector's start-up prune (LRU 2) then deleted the one pic
 the warm-up now runs after the injector is up. It also matches log lines by their own
 timestamp instead of a line offset, because Rose, the warmed builds and the probe all
 append to `injector.log` at the same time.
+
+## R18 - idle prefetch of every remembered skin (2026-12-06)
+
+The overlay build is the only slow part that is still visible to the player (1.4 s warm,
+15-30 s cold), so every skin Rose remembers is now built while the injector has nothing to
+do:
+
+* `StartPrefetcher()` starts a background loop next to the worker; `PrefetchOne()` returns
+  immediately while `League of Legends.exe` is up or while the pick queue is not empty, and
+  otherwise builds one overlay per pass (3 s apart) walking `historic.json`. One per pass
+  keeps `BuildLock` free for a real pick - a pick that arrives mid-sweep simply takes the
+  machine back and the sweep resumes later.
+* `_prefetched` remembers every (champion, skin) it attempted, so a skin that is not
+  downloaded is reported once (`prefetch overlay: 61/61040 is not downloaded yet, skipped`)
+  instead of on every pass.
+* `KeepOverlays` goes from 2 to 16: prefetching is pointless if the next start-up prune
+  throws the results away. 16 covers the whole `historic.json` (15 entries) with slack.
+
+Measured: 14 remembered skins built in 3 min 33 s (12:30:35 -> 12:34:08), overlay-cache
+2,052 MB, and a later pick of `84/84107` lands on `overlay cache hit` + `injected ... in
+7 ms`. `%LOCALAPPDATA%\Rose` total 7.61 GB, of which `skins` 4.05 GB is the fantome library
+itself.
+
+Cost paid for skins whose mod carries no map wad: `mkoverlay` still writes the 3-4 GB map
+wads and `TrimUnneededMapWads` deletes them right after (Shaco 35068: `dropped 3,984 MB`).
+That is 20-25 s of every such build and it now happens during idle time instead of on the
+pick.

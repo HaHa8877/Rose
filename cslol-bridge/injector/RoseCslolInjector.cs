@@ -55,7 +55,7 @@ static class Injector
     const int SettleMs = 1200;
     // An overlay is a 135 MB-3.4 GB copy of a champion (and its maps) that can be rebuilt
     // in 20-40 s, so the cache keeps the pick in use plus the previous one and no more.
-    const int KeepOverlays = 2;
+    const int KeepOverlays = 16;
     static string LastPushed = null;
     // The client re-pushes the same pick every couple of seconds while the player is in
     // champ select, so a repeated complaint is collapsed to one line per revision.
@@ -526,6 +526,45 @@ static class Injector
             }
         });
         th.IsBackground = true; th.Start();
+    }
+
+    // ---- historic prefetch ----------------------------------------------------
+
+    // Every skin Rose remembers is built while nothing else is going on, so a pick lands on
+    // a cache hit instead of a 15-30 s build. It waits for the game to be down and for the
+    // injector to be idle, and it builds one overlay per pass: a pick that arrives mid-sweep
+    // gets the machine back immediately (BuildLock is held during a build).
+    static readonly HashSet<string> _prefetched = new HashSet<string>();
+
+    static void StartPrefetcher()
+    {
+        var th = new Thread(delegate () {
+            while (!_stop) {
+                Thread.Sleep(3000);
+                try { PrefetchOne(); } catch (Exception ex) { Log("prefetch sweep failed: {0}", ex.Message); }
+            }
+        });
+        th.IsBackground = true; th.Start();
+    }
+
+    static void PrefetchOne()
+    {
+        if (IsGameRunning()) return;
+        lock (QueueLock) { if (Queue.Count > 0) return; }
+        string want = WantedKey;
+        if (want != null && want != LastInjected) return;
+        foreach (KeyValuePair<int, int> kv in ReadHistoric()) {
+            int champ = kv.Key, skin = kv.Value;
+            if (champ <= 0 || skin <= 0 || skin % 1000 == 0) continue;
+            string key = champ + "/" + skin;
+            if (_prefetched.Contains(key)) continue;
+            _prefetched.Add(key);
+            string fantome = ResolveFantome(champ, skin);
+            if (!File.Exists(fantome)) { Log("prefetch overlay: {0} is not downloaded yet, skipped", key); continue; }
+            string ov = BuildOverlay(champ, skin);
+            if (ov != null) Log("prefetch overlay: {0} ready", key);
+            return;
+        }
     }
 
     // ---- overlay build (cached per champion+skin) ----------------------------
@@ -2110,6 +2149,7 @@ static class Injector
             try { PruneCaches(); } catch (Exception ex) { Log("cache prune failed: {0}", ex.Message); }
         StartPushServer();
         StartWorker();
+        StartPrefetcher();
 
         // Idle loop: poll LCU when credentials happen to be readable, and re-check
         // whether Rose has since delivered a loading-name request for the skin we
