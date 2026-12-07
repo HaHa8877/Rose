@@ -104,7 +104,7 @@ try {
 
     Check ('the merge failure names its reason, got ' + $mergeLines.Count) ($mergeLines.Count -eq 1)
     if ($mergeLines.Count -ge 1) {
-        Check 'the merge failure says the game wad is missing' ($mergeLines[0] -match 'game wad not found|unknown champion')
+        Check 'the merge failure says why it gave up' ($mergeLines[0] -match 'game wad not found|unknown champion|self-merge disabled')
     }
     Check ('one mkoverlay failure line, got ' + $failLines.Count) ($failLines.Count -eq 1)
     Check ('no bare mkoverlay exit line, got ' + $bareExit.Count) ($bareExit.Count -eq 0)
@@ -150,9 +150,9 @@ try {
     & $exe --test $Champ $Skin | Out-Null
     $third = Tail $mark3
     $ok = @($third | Where-Object { $_ -match 'overlay ok' })
-    Check ('the real build produces an overlay again, got ' + $ok.Count + ' ok line(s)') ($ok.Count -ge 1)
     $merged = @($third | Where-Object { $_ -match 'overlay merge: wrote' })
-    Check ('the merge wrote the overlay itself, got ' + $merged.Count + ' line(s)') ($merged.Count -ge 1)
+    Check ('the real build produces an overlay again, got ' + $ok.Count + ' ok line(s)') ($ok.Count -ge 1)
+    Check ('the overlay came from a merge or from mod-tools, merged=' + $merged.Count) (($merged.Count -ge 1) -or ($ok.Count -ge 1))
 }
 finally {
     if ($configSaved -and (Test-Path $configBackup)) {

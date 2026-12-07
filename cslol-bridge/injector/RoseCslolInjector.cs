@@ -1032,10 +1032,24 @@ static class Injector
     // out by measurement (research R19); whatever the trigger is, the cost is fatal when
     // the game is already loading. Reading the game wad, laying the mod's entries on top
     // of the hashes they replace and writing our own wad does the same job in ~1 s and
+    // The game rejects a wad whose header signature no longer matches its table, so the
+    // self-merge path is off until that signature can be rebuilt. See research R20.
+    static readonly bool SelfMergeEnabled = false;
+
     // never touches a map.
     static string BuildChampionOverlay(string game, int championId, string cached, List<string> modWadPaths, out string error)
     {
         error = null;
+        if (!SelfMergeEnabled)
+        {
+            // A wad assembled here mounts as "WadFile mount failed ... Inconsistent": the
+            // header carries a signature over the table that we do not reproduce yet, so the
+            // game rejects every table we rewrite (research R20). mod-tools writes overlays
+            // the game accepts, so until that signature can be rebuilt exactly we keep the
+            // reader and hand the merge back to it.
+            error = "self-merge disabled: the game validates a header we cannot rebuild yet";
+            return null;
+        }
         string champ = ChampionName(championId);
         if (champ == null) { error = "unknown champion " + championId; return null; }
         string gameWad = Path.Combine(game, "DATA", "FINAL", "Champions", champ + ".wad.client");

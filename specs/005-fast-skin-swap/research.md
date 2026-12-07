@@ -326,3 +326,42 @@ Aatrox 3,088 = 3,087 + 1），`wad-extract` 能完整解出 **5,067 个文件 / 
 **教训**：解析器的宽容度不等于写入器的宽容度。为了"看得懂"而对字段做的任何规范化，
 都不能回流到输出；而容器里任何"看起来是冗余"的结构（共享 payload、重复条目）
 都可能是校验的一部分，写回时必须原样保留。
+
+## R21 自研合并关闭：header 里有一道我们重建不了的签名
+
+R20 把两处已知偏离（type 字、共享 payload）修掉之后，产出的 wad 在静态层面已经和游戏原件一致：
+5,067 条、970 个共享 offset、130,046,790 B（比游戏原版还小 2.8 MB）、
+TOC 逐条比对除 mod 覆盖的 6 条外 `type`/`stored`/`raw`/`check` 完全相同。
+游戏仍然在 mount 时报同一句：
+
+```
+ALE-18967994 FATAL ERROR - Installation is corrupt. WadFile mount failed.
+ - WadFile: DATA/FINAL/Champions/LeeSin.wad.client
+ - Problem: Inconsistent
+```
+
+⇒ 判定依据不在 TOC 里。剩下的候选只有一个：header 里那 256 个不透明字节
+（`52 57 03 04` 之后的 12 字节常量 + 一段看起来像摘要的数据）覆盖了它自己写出的表，
+而我们改表之后没有重算它。这一段没有任何文档、`mod-tools` 里也没有暴露，
+逆向它需要动 DoS 反调试的游戏本体——不值得为此继续让用户进不去游戏。
+
+**决定**：`RoseCslolInjector.cs` 加 `static readonly bool SelfMergeEnabled = false;`，
+`BuildChampionOverlay` 立刻返回 null 并写清原因，构建回落到 `mod-tools mkoverlay`：
+
+```
+overlay merge failed: self-merge disabled: the game validates a header we cannot rebuild yet;
+falling back to mod-tools
+```
+
+**保留的东西**：`RoseCslolWad.cs` 的读取器（wad-info / wad-read / soundfix 的素材取用都靠它，
+单条读取 1–2 ms，这是 T010 全部提速的来源）、`WadBuilder`（等哪天拿到签名算法就能直接启用）、
+`NormaliseModWad` 保持禁用（合并按 hash 写才需要它）。
+
+**代价**：LeeSin、Diana 这类 mod 回到 8–15 s 构建（`mkoverlay` 会重写 3.4 GB 地图再被
+`TrimUnneededMapWads` 删掉），超出一局的准备窗口。缓解手段是 `StartPrefetcher` 的预建
+（`historic.json` 里每个记住的皮肤在空闲时提前建好，命中 0 ms），以及 `WarmOverlay`
+在 hero hover 时提前构建；新皮肤第一次仍需等一次。
+
+**教训**：把"我读得懂"当成"我写得对"是这次的全部代价。一个二进制格式里凡是校验者自己
+生成、文档又没有的字段，都属于**只能读、不能写**的部分；动它的前提是能精确复现，
+否则宁可绕开（换一个已知能通过的写入器）。
