@@ -234,3 +234,57 @@ for start in 0 .. 1024 step 16:
 
 **教训（写进代码注释）**：任何"解不出来就退回慢路径"的分支都必须记录原因，
 否则性能回归会伪装成"慢"，而不是"错"。
+
+## R19 自研 overlay 合并：绕开 mod-tools 的地图重写
+
+**症状**：某些英雄的皮肤首次构建要 8–21 s，其中 8 s 花在把两张地图（3.4 GB）打包再删。
+`mod-tools mkoverlay` 对 Diana、LeeSin 会重写 `Map11`、`Map12`，对 Aatrox、Akali、Orianna、Yone 不会。
+
+**排除过程**（每条都是实测，`--game:D:\wegameapps\英雄联盟\Game`）：
+
+| 变量 | 实验 | 结果 |
+|---|---|---|
+| mod 内容 | `zz_c` = LeeSin skl+skn → 3 wad；`zz_ct` = Aatrox 路径 + LeeSin 字节 → 1 wad | 内容无关 |
+| 加载体积 | `zz_tiny` = LeeSin 路径 + 100 字节 → 3 wad | 体积无关 |
+| wad-make 格式 | `zz_aa` = Aatrox skl+skn（wad-make 造）→ 1 wad | 格式无关 |
+| 哈希正确性 | `--wad-read` 对四个 wad 全部 `via:"computed"`，hash 与 `PathHash.Of` 一致 | 哈希正确 |
+| 路径存在性 | 四个英雄的 `<champ>.skl/.skn` 在各自游戏 wad 里都存在（Diana 4,694 条、Akali 6,418、Aatrox 3,087、LeeSin 5,066） | 不是缺条目 |
+| 地图共享条目 | `--wad-read Map11/Map12 <champion 条目>` 全部 not found | 不是多重归属 |
+| 文件名 | `zz_ren` = Aatrox 内容 + `LeeSin.wad.client` 名 → 2 wad 且无地图 | 文件名只影响目标 wad |
+| 哈希表覆盖 | 精确路径查表：`leesin_base.skl`=`3988d3963b208c84`、`aatrox.skl`=`9273b34eebf87719`、`oriannaball.skl` 缺失 | 表不是判据（Aatrox 在表却正常，LeeSin 在表却重写） |
+
+⇒ **触发条件不可从外部观测**。Diana 与 LeeSin 触发、Akali 与 Aatrox 不触发，且同样 100 字节的
+payload、同样的 wad 结构、同样的 hash 正确性。
+
+**决定**：不再与这个黑盒博弈，改为自己产出 overlay。
+
+**实现**（`RoseCslolWad.cs` 的 `WadBuilder` + `RoseCslolInjector.cs` 的 `BuildChampionOverlay`）：
+
+1. 以游戏 `<Champ>.wad.client` 为底：`WadBuilder.FromTemplate(src)`（固定 272 字节 header），
+   遍历 `src.Entries` 全部 `AddFrom`；
+2. 每个 mod wad（皮肤包 + `sndfix_<skin>`）遍历 `Entries` 调 `SetFrom`，**按 hash 覆盖**同名条目；
+3. `Write` 到 `overlay-cache\<champ>\<skin>\DATA\FINAL\Champions\<Champ>.wad.client`。
+
+关键点：
+
+- **不重编码**：所有条目原样搬 `stored` 字节、`RawSize`、`Type`、`Check`，只改 TOC 偏移；
+- **无路径也能搬**：合并按 hash，所以 mod 里那条无名条目（`e1cdb84dcb89036d.bnk`）不再需要
+  `wad-extract`/`wad-make` 往返，`NormaliseModWad` 的重打包（2.3–2.6 s，读 233 MB 表）整个删掉；
+- **永不写地图**：overlay 只含 champion wad，游戏原版地图照常用；
+- **降级**：合并失败（game wad 缺失/格式异常）才回落 `mkoverlay`，保留原重试与去重日志。
+
+**实测**：
+
+| 皮肤 | 改前 | 改后 |
+|---|---|---|
+| Aatrox 266033 | 2,714 ms | **402 ms** |
+| LeeSin 64072 | 15,327 ms（超时窗） | **772 ms** |
+| Diana 131001 | 11,271 ms | **2,953 ms**（首次解 fantome）/ 1,000 ms 级（热） |
+| 合并自身 | — | **62–63 ms** 写 4,694 / 5,067 / 3,088 条 |
+
+产物校验：`--wad-info` 条目数与游戏原版一致（Diana 4,694、LeeSin 5,067 = 5,066 + 1 sndfix、
+Aatrox 3,088 = 3,087 + 1），`wad-extract` 能完整解出 **5,067 个文件 / 464.7 MB**（游戏原版
+5,066 / 464.9 MB），`--wad-read` 读回的 mod 条目 sha 与源一致。
+
+**教训**：当一个外部工具的成本由一个无法从输入推断的条件决定时，最便宜的路是**不再调用它**，
+而不是继续猜它的内部判据。

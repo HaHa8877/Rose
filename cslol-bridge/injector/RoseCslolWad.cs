@@ -26,6 +26,12 @@ namespace RoseCslol
         public uint Offset;
         public uint StoredSize;
         public uint RawSize;
+        /// <summary>0 = stored verbatim, 3 = zstd. Anything else means the field
+        /// was garbage and the value here was derived from the sizes.</summary>
+        public uint Type;
+        /// <summary>Per entry checksum the writer copies through untouched; we
+        /// never recompute it.</summary>
+        public ulong Check;
 
         public bool IsEmpty { get { return Hash == 0 && StoredSize == 0 && RawSize == 0; } }
     }
@@ -48,6 +54,20 @@ namespace RoseCslol
         public long FileSize { get; private set; }
         public int TocStart { get; private set; }
         public int Count { get { return _entries == null ? 0 : _entries.Length; } }
+
+        /// <summary>Every entry in table order, including the ones whose path name could
+        /// not be recovered. Duplicate hashes appear once (the first occurrence).</summary>
+        public IEnumerable<WadEntry> Entries
+        {
+            get
+            {
+                if (_byHash == null) yield break;
+                foreach (WadEntry e in _entries) {
+                    WadEntry first;
+                    if (_byHash.TryGetValue(e.Hash, out first) && first.Offset == e.Offset) yield return e;
+                }
+            }
+        }
         public bool IsOpen { get { return _stream != null; } }
 
         /// <summary>TOC 结束位置；数据区从这里往后。</summary>
@@ -177,6 +197,11 @@ namespace RoseCslol
                 e.Offset = off;
                 e.StoredSize = stored;
                 e.RawSize = raw;
+                // type 字段在游戏 bank 里可能是垃圾值，只在明显合法时采用；
+                // 真正判断压缩与否由 DecodeStored 看 zstd 帧头决定。
+                uint t = ReadU32(_head, p + 20);
+                e.Type = t <= 3 ? t : (stored == raw ? 0u : 3u);
+                e.Check = ReadU64(_head, p + 24);
                 list.Add(e);
                 p += 32;
             }
@@ -326,6 +351,161 @@ namespace RoseCslol
     /// 注意大小写敏感：路径必须与打包时一致。全小写对大部分资源有效，
     /// Wwise 音频资源可能是别的规范（表能命中的就走表）。
     /// </summary>
+    /// <summary>
+    /// Writes a wad by copying entries out of existing wads verbatim.
+    ///
+    /// Nothing is re-encoded: hash, stored bytes, raw size, type and the per entry
+    /// checksum all come from the source. That keeps entries whose name cannot be
+    /// recovered (the packer writes a few of those) and keeps every checksum the
+    /// original one. wad-make cannot do this - it derives the hash from the file
+    /// name, so an entry unpacked as "e1cdb84dcb89036d.bnk" comes back hashed as
+    /// that string and the game can never find it again.
+    /// </summary>
+    public sealed class WadBuilder
+    {
+        private struct Item
+        {
+            public ulong Hash;
+            public byte[] Stored;
+            public uint Raw;
+            public uint Type;
+            public ulong Check;
+        }
+
+        private readonly List<Item> _items = new List<Item>();
+        private readonly HashSet<ulong> _seen = new HashSet<ulong>();
+        private readonly Dictionary<ulong, int> _pos = new Dictionary<ulong, int>();
+        private byte[] _header;
+
+        public int Count { get { return _items.Count; } }
+
+        public static WadBuilder FromTemplate(WadArchive template, out string error)
+        {
+            error = null;
+            if (template == null) { error = "template is not open"; return null; }
+            // The writer always emits a 272 byte header: mod-tools reads the table at that
+            // fixed offset, and a wad whose header is longer (the game's own ones can be
+            // 304) makes it see the header tail as an extra entry and then read a payload
+            // from the wrong place ("loc.offset = 0x1").
+            const int HeaderLen = 272;
+            if (template.TocStart < HeaderLen) { error = "template header is shorter than " + HeaderLen; return null; }
+            byte[] header = new byte[HeaderLen];
+            try
+            {
+                using (var fs = new FileStream(template.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    int got = 0;
+                    while (got < header.Length)
+                    {
+                        int n = fs.Read(header, got, header.Length - got);
+                        if (n <= 0) break;
+                        got += n;
+                    }
+                    if (got != header.Length) { error = "template header is short"; return null; }
+                }
+            }
+            catch (Exception ex) { error = ex.Message; return null; }
+            WadBuilder b = new WadBuilder();
+            b._header = header;
+            return b;
+        }
+
+        /// <summary>Copy one entry verbatim. False when it is already present or
+        /// its payload cannot be read.</summary>
+        public bool AddFrom(WadArchive src, WadEntry e)
+        {
+            if (_seen.Contains(e.Hash)) return false;
+            byte[] stored;
+            if (!src.TryReadStored(e, out stored)) return false;
+            if (stored == null || stored.Length == 0) return false;
+            _seen.Add(e.Hash);
+            Item it;
+            it.Hash = e.Hash;
+            it.Stored = stored;
+            it.Raw = e.RawSize;
+            it.Type = e.Type;
+            it.Check = e.Check;
+            _pos[e.Hash] = _items.Count;
+            _items.Add(it);
+            return true;
+        }
+
+        /// <summary>Write one entry, replacing the one with the same hash. This is how a
+        /// mod overrides a game resource: the game writes are the base, the mod's copies
+        /// land on top of the exact hashes they replace.</summary>
+        public bool SetFrom(WadArchive src, WadEntry e)
+        {
+            byte[] stored;
+            if (!src.TryReadStored(e, out stored)) return false;
+            if (stored == null || stored.Length == 0) return false;
+            Item it;
+            it.Hash = e.Hash;
+            it.Stored = stored;
+            it.Raw = e.RawSize;
+            it.Type = e.Type;
+            it.Check = e.Check;
+            int idx;
+            if (_pos.TryGetValue(e.Hash, out idx))
+            {
+                _items[idx] = it;
+                return true;
+            }
+            _seen.Add(e.Hash);
+            _pos[e.Hash] = _items.Count;
+            _items.Add(it);
+            return true;
+        }
+
+        public bool Contains(ulong hash) { return _seen.Contains(hash); }
+
+        public void Write(string dstPath)
+        {
+            int tocLen = _items.Count * 32;
+            uint dataStart = (uint)(_header.Length + tocLen);
+            // Offset 268 holds the entry count. mod-tools trusts it; leaving a stale or zero
+            // value makes it read past the table and land on a payload byte that happens to
+            // look like an entry ("loc.offset = 0x1", "loc.size = 0x41440027").
+            WriteU32(_header, 268, (uint)_items.Count);
+            string dir = System.IO.Path.GetDirectoryName(dstPath);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+
+            using (var fs = new FileStream(dstPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                fs.Write(_header, 0, _header.Length);
+                byte[] toc = new byte[tocLen];
+                uint off = dataStart;
+                for (int i = 0; i < _items.Count; i++)
+                {
+                    Item it = _items[i];
+                    int p = i * 32;
+                    WriteU64(toc, p, it.Hash);
+                    WriteU32(toc, p + 8, off);
+                    WriteU32(toc, p + 12, (uint)it.Stored.Length);
+                    WriteU32(toc, p + 16, it.Raw);
+                    WriteU32(toc, p + 20, it.Type);
+                    WriteU64(toc, p + 24, it.Check);
+                    off += (uint)it.Stored.Length;
+                }
+                fs.Write(toc, 0, toc.Length);
+                for (int i = 0; i < _items.Count; i++) fs.Write(_items[i].Stored, 0, _items[i].Stored.Length);
+            }
+        }
+
+        private static void WriteU32(byte[] b, int o, uint v)
+        {
+            b[o] = (byte)v;
+            b[o + 1] = (byte)(v >> 8);
+            b[o + 2] = (byte)(v >> 16);
+            b[o + 3] = (byte)(v >> 24);
+        }
+
+        private static void WriteU64(byte[] b, int o, ulong v)
+        {
+            WriteU32(b, o, (uint)v);
+            WriteU32(b, o + 4, (uint)(v >> 32));
+        }
+    }
+
     public static class PathHash
     {
         private const ulong P1 = 11400714785074694791UL;

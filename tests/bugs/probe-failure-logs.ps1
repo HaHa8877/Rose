@@ -2,17 +2,22 @@
 003 T054: FR-012 says every failure branch leaves exactly one actionable log line.
 Until now nothing checked that - the wording was verified by reading the code only.
 
-This probe breaks `mkoverlay` on purpose (a stub `mod-tools.exe` that produces no wad),
-builds one skin, and asserts:
+005 changed how the overlay is produced: BuildChampionOverlay reads the game wad and
+writes the merged wad itself, and only falls back to `mkoverlay` when that fails. So the
+probe no longer breaks mod-tools alone - it points `leaguepath` at an empty game folder,
+which makes the merge fail for a real reason (no champion wad) and then makes the
+fallback fail too. It asserts:
 
   * exactly one `mkoverlay failed (exit=...)` line - no bare `mkoverlay exit=` line and
     no second `overlay not produced` line;
+  * the merge failure is stated once, with the reason (`overlay merge failed: game wad
+    not found: ...`);
   * that line names the mods, the work directory and the game directory, so a user can
     act on it;
   * a second build of the same skin adds no duplicate (deduped per skin and exit code);
-  * after the real tool is put back, the same skin builds and logs `overlay ok`.
+  * after the real config and tool are put back, the same skin builds and logs `overlay ok`.
 
-The stub is restored in a finally block.
+config.ini and the stub are restored in a finally block.
 #>
 param(
     [int]$Champ = 266,
@@ -30,11 +35,15 @@ $bridge = Join-Path $env:LOCALAPPDATA 'Rose\cslol-bridge'
 $logPath = Join-Path $bridge 'injector.log'
 $ovCache = Join-Path $bridge ("overlay-cache\" + $Champ)
 $outDir = Join-Path $PSScriptRoot 'out'
+$configPath = Join-Path $env:LOCALAPPDATA 'Rose\config.ini'
+$configBackup = Join-Path $env:TEMP 'rose-config.probe-bak'
+$fakeGame = Join-Path $env:TEMP 'rose-fake-game'
 
 Write-Host 'probe: failure logs'
 
 if (-not (Test-Path $exe)) { Check 'injector present' $false; Finish 'failure-logs' $outDir }
 if (-not (Test-Path $modTools)) { Check 'mod-tools.exe present' $false; Finish 'failure-logs' $outDir }
+if (-not (Test-Path $configPath)) { Check 'config.ini present' $false; Finish 'failure-logs' $outDir }
 if (Test-Path $backup) { Remove-Item $backup -Force }
 if (-not (Clear-ToolHolders)) {
     Skip-Probe 'failure logs' 'a Rose-started (elevated) injector is running and cannot be stopped from here'
@@ -54,8 +63,27 @@ function Tail([int]$mark) {
     return @(Get-Content $logPath -Encoding UTF8 | Select-Object -Skip $mark)
 }
 
+# Point the injector at a game folder that exists but holds no champion wads.
+function Set-FakeGame {
+    New-Item -ItemType Directory -Path (Join-Path $fakeGame 'DATA\FINAL\Champions') -Force | Out-Null
+    $lines = Get-Content $configPath -Encoding Default
+    $out = @()
+    $saw = $false
+    foreach ($l in $lines) {
+        if ($l -match '^\s*leaguepath\s*=') { $out += ('leaguepath = ' + $fakeGame); $saw = $true }
+        else { $out += $l }
+    }
+    if (-not $saw) { $out += ('leaguepath = ' + $fakeGame) }
+    Set-Content -Path $configPath -Value $out -Encoding Default
+}
+
+$configSaved = $false
 $restored = $false
 try {
+    Copy-Item $configPath $configBackup -Force
+    $configSaved = $true
+    Set-FakeGame
+
     Copy-Item $modTools $backup -Force
     # A stub that cannot produce an overlay, and that exits on its own: wad-extract.exe
     # rejects cslol's arguments, so the build fails without leaving a process behind.
@@ -69,10 +97,15 @@ try {
     $first = Tail $mark
     $first | ForEach-Object { Write-Host ('    ' + $_) }
 
+    $mergeLines = @($first | Where-Object { $_ -match 'overlay merge failed:' })
     $failLines = @($first | Where-Object { $_ -match 'mkoverlay failed \(exit=' })
     $bareExit = @($first | Where-Object { $_ -match 'mkoverlay exit=' -and $_ -notmatch 'mkoverlay failed' })
     $notProduced = @($first | Where-Object { $_ -match 'overlay not produced' })
 
+    Check ('the merge failure names its reason, got ' + $mergeLines.Count) ($mergeLines.Count -eq 1)
+    if ($mergeLines.Count -ge 1) {
+        Check 'the merge failure says the game wad is missing' ($mergeLines[0] -match 'game wad not found|unknown champion')
+    }
     Check ('one mkoverlay failure line, got ' + $failLines.Count) ($failLines.Count -eq 1)
     Check ('no bare mkoverlay exit line, got ' + $bareExit.Count) ($bareExit.Count -eq 0)
     Check ('no overlay not produced line, got ' + $notProduced.Count) ($notProduced.Count -eq 0)
@@ -106,23 +139,32 @@ try {
     $repeat = @($second | Where-Object { $_ -match 'mkoverlay failed \(exit=' })
     Check ('two pushes in one process left one line, got ' + $repeat.Count) ($repeat.Count -le 1)
 
-    # Recovery: with the real tool back the same skin must build again.
+    # Recovery: with the real config and tool back the same skin must build again.
     Stop-ToolHolders
     Copy-Item $backup $modTools -Force
     $restored = $true
+    Copy-Item $configBackup $configPath -Force
+    $configSaved = $false
     if (Test-Path $ovCache) { Remove-Item $ovCache -Recurse -Force }
     $mark3 = LineCount
     & $exe --test $Champ $Skin | Out-Null
     $third = Tail $mark3
     $ok = @($third | Where-Object { $_ -match 'overlay ok' })
-    Check ('the real tool builds the skin again, got ' + $ok.Count + ' ok line(s)') ($ok.Count -ge 1)
+    Check ('the real build produces an overlay again, got ' + $ok.Count + ' ok line(s)') ($ok.Count -ge 1)
+    $merged = @($third | Where-Object { $_ -match 'overlay merge: wrote' })
+    Check ('the merge wrote the overlay itself, got ' + $merged.Count + ' line(s)') ($merged.Count -ge 1)
 }
 finally {
+    if ($configSaved -and (Test-Path $configBackup)) {
+        Copy-Item $configBackup $configPath -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path $configBackup) { Remove-Item $configBackup -Force -ErrorAction SilentlyContinue }
     for ($i = 0; $i -lt 20; $i++) {
         try { Copy-Item $backup $modTools -Force -ErrorAction Stop; break }
         catch { Start-Sleep -Milliseconds 500 }
     }
     if (Test-Path $backup) { Remove-Item $backup -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $fakeGame) { Remove-Item $fakeGame -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 Finish 'failure-logs' $outDir

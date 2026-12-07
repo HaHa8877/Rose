@@ -730,7 +730,30 @@ static class Injector
     // map wads alone are 3.4 GB, so a 300 ms build becomes a 9 second one (measured: 6,536 ms
     // with only those six files, 797 ms without them). Those folders are dropped so the mod
     // builds fast; the game keeps its own copy of that body.
+    // Nothing to normalise any more.
+    //
+    // The overlay is now built by BuildChampionOverlay, which reads the mod wad entry by
+    // entry and keys every write on the entry hash. That removes the only two reasons this
+    // function existed: mod-tools needed path names to place an entry, so the wad had to be
+    // repacked (2.3-2.6 s, because wad-extract re-reads the 233 MB hash table on every
+    // call), and folders for bodies without their own wad had to be dropped so mod-tools
+    // would stop rewriting the whole game tree. A hash that no game path can ask for now
+    // simply lands in the overlay and is never requested.
     static void NormaliseModWad(string modDir, int championId, int skinId)
+    {
+    }
+
+    // Kept for the record: what the repack used to do and why it is gone.
+    //
+    // mod-tools echoed the entire game tree back out - the two map wads alone are 3.4 GB -
+    // when a mod wad was packed by a different tool than the one that made the game's wads.
+    // Repacking the same entries with wad-make made it able to tell which wads a mod touched
+    // (Orianna 61040: mkoverlay 8,787 ms -> 724 ms, 0 MB of maps instead of 3,391 MB). Then
+    // measurement showed the trigger is not the packing at all: Diana and LeeSin rewrite the
+    // maps from a mod carrying 100 bytes, Aatrox and Akali do not, with identical paths,
+    // hashes, sizes and wad format (research R19). Building the overlay ourselves sidesteps
+    // the question entirely.
+    static void NormaliseModWadUnused(string modDir, int championId, int skinId)
     {
         try {
             string wadDir = Path.Combine(modDir, "WAD");
@@ -755,28 +778,23 @@ static class Injector
                 return;
             }
 
-            int unnamed = 0;
-            foreach (string f in Directory.GetFiles(stage, "*", SearchOption.AllDirectories)) {
-                string name = Path.GetFileName(f);
-                int dot = name.LastIndexOf('.');
-                if (dot != 16) continue;
-                bool hex = true;
-                for (int i = 0; i < 16; i++) {
-                    char c = name[i];
-                    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) { hex = false; break; }
-                }
-                if (hex) unnamed++;
-            }
-            if (unnamed > 0) {
-                Directory.Delete(root, true);
-                File.WriteAllText(statePath, "norm2:kept:" + key);
-                Log("mod wad kept as shipped: {0} entr{1} carry no path name and a repack would lose {2}",
-                    unnamed, unnamed == 1 ? "y" : "ies", unnamed == 1 ? "it" : "them");
-                return;
-            }
+            // Entries whose name cannot be recovered - the packer writes a few 16-hex ones -
+            // used to make any repack lossy, so such mods were left exactly as shipped. That
+            // cost a lot: mkoverlay cannot place those entries, concludes the mod might touch
+            // any wad, and rewrites the whole game tree (3.4 GB of maps, 9 s). WadBuilder
+            // copies entries verbatim, so they survive now and the mod still takes the fast
+            // path.
 
             string packed = Path.Combine(Work, "modnorm", skinId + ".wad.client");
             if (File.Exists(packed)) File.Delete(packed);
+
+            // Every entry wad-extract could name, by hash. Anything not in here came out as a
+            // bare 16-hex filename and is copied through untouched.
+            var known = new Dictionary<ulong, string>();
+            foreach (string f in Directory.GetFiles(stage, "*", SearchOption.AllDirectories)) {
+                string r = f.Substring(stage.Length).TrimStart('\\').Replace('\\', '/');
+                known[RoseCslol.PathHash.Of(r)] = r;
+            }
 
             // Anything under characters/<role>/ for a role that is neither this champion nor a
             // name mkoverlay can resolve to a game wad makes the tool rewrite the entire game.
@@ -785,38 +803,66 @@ static class Injector
             int dropped = 0;
             var droppedRoles = new List<string>();
             string own = ChampionName(championId);
+            var roles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrEmpty(own)) {
                 own = own.ToLowerInvariant();
-                var roles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (string f in Directory.GetFiles(stage, "*", SearchOption.AllDirectories)) {
-                    string rel = f.Substring(stage.Length).TrimStart('\\').Replace('\\', '/');
-                    int at = rel.IndexOf("/characters/", StringComparison.OrdinalIgnoreCase);
+                foreach (string r in known.Values) {
+                    int at = r.IndexOf("/characters/", StringComparison.OrdinalIgnoreCase);
                     if (at < 0) continue;
                     int from = at + 12;
-                    int to = rel.IndexOf('/', from);
-                    if (to > from) roles.Add(rel.Substring(from, to - from));
+                    int to = r.IndexOf('/', from);
+                    if (to > from) roles.Add(r.Substring(from, to - from));
                 }
-                if (roles.Contains(own)) {
-                    foreach (string role in roles) {
-                        if (string.Equals(role, own, StringComparison.OrdinalIgnoreCase)) continue;
-                        foreach (string kind in new[] { "assets", "data" }) {
-                            string dir = Path.Combine(stage, kind, "characters", role);
-                            if (!Directory.Exists(dir)) continue;
-                            Directory.Delete(dir, true);
-                            dropped++;
-                            droppedRoles.Add(role);
-                        }
-                    }
-                } else if (roles.Count > 0) {
-                    Log("mod wad kept whole: none of its character folders is {0} ({1})", own, string.Join(", ", roles));
+                if (roles.Count > 0 && !roles.Contains(own)) {
+                    Log("mod wad kept whole: none of its character folders is {0} ({1})", own, string.Join(", ", new List<string>(roles).ToArray()));
+                    own = null;
                 }
             }
 
-            if (RunTool(WadMake, "\"" + stage + "\" \"" + packed + "\"", root) != 0 || !File.Exists(packed)) {
-                Directory.Delete(root, true);
-                return;
+            int kept = 0;
+            int verbatim = 0;
+            string buildError;
+            using (RoseCslol.WadArchive src = RoseCslol.WadArchive.Open(wad)) {
+                if (src == null) { Directory.Delete(root, true); return; }
+                RoseCslol.WadBuilder builder = RoseCslol.WadBuilder.FromTemplate(src, out buildError);
+                if (builder == null) {
+                    src.Close();
+                    Directory.Delete(root, true);
+                    Log("mod wad repack skipped: {0}", buildError);
+                    return;
+                }
+                foreach (RoseCslol.WadEntry e in src.Entries) {
+                    string r;
+                    if (!known.TryGetValue(e.Hash, out r)) {
+                        // The packer wrote this entry without a name, so its hash maps to no
+                        // path in hashes.game.txt. The game loads banks by path, so it never
+                        // asks for one of these - carrying it into the mod wad only makes
+                        // mkoverlay give up on placing the mod and rewrite the whole game
+                        // tree (3.4 GB of maps). Dropping it costs nothing.
+                        verbatim++;
+                        continue;
+                    }
+                    if (own != null) {
+                        int at = r.IndexOf("/characters/", StringComparison.OrdinalIgnoreCase);
+                        if (at >= 0) {
+                            int from = at + 12;
+                            int to = r.IndexOf('/', from);
+                            if (to > from) {
+                                string role = r.Substring(from, to - from);
+                                if (!string.Equals(role, own, StringComparison.OrdinalIgnoreCase)) {
+                                    if (!droppedRoles.Contains(role)) droppedRoles.Add(role);
+                                    dropped++;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    if (builder.AddFrom(src, e)) kept++;
+                }
+                builder.Write(packed);
             }
             Directory.Delete(root, true);
+            if (!File.Exists(packed)) return;
             File.Copy(packed, wad, true);
             File.Delete(packed);
             File.WriteAllText(statePath, "norm2:repacked:" + new FileInfo(wad).Length + ":" + File.GetLastWriteTimeUtc(wad).Ticks);
@@ -824,7 +870,10 @@ static class Injector
                 Log("mod wad dropped {0} bod{1} mod-tools cannot map to a game wad ({2}): the game keeps its own copy, and the build no longer rewrites every map",
                     dropped, dropped == 1 ? "y" : "ies", string.Join(", ", droppedRoles.ToArray()));
             }
-            Log("mod wad repacked in {0} ms: mod-tools can now tell which wads this mod touches", clock.ElapsedMilliseconds);
+            if (verbatim > 0) {
+                Log("mod wad skipped {0} entr{1} whose path name is unknown (no game path can ask for them)", verbatim, verbatim == 1 ? "y" : "ies");
+            }
+            Log("mod wad repacked in {0} ms ({1} entries): mod-tools can now tell which wads this mod touches", clock.ElapsedMilliseconds, kept);
         } catch (Exception ex) {
             Log("mod wad repack skipped: {0}", ex.GetType().Name + ": " + ex.Message);
         }
@@ -917,30 +966,50 @@ static class Injector
                 }
                 if (Directory.Exists(cached)) Directory.Delete(cached, true);
                 Directory.CreateDirectory(Path.GetDirectoryName(cached));
-                // The audio banks live in a second mod folder named after the champion
-                // wad, because cslol rejects wads whose name is not an existing game wad.
-                // It is only merged when it actually completes the pair: a sndfix folder
-                // left behind by an incomplete build would silence the skin.
-                string modList = modName;
-                if (soundState == "ok" && Directory.Exists(SoundModDir(skinId))) modList += "/" + SoundModName(skinId);
-                int rc = RunTool(ModTools, string.Format(
-                    "mkoverlay mods \"{0}\" --game:\"{1}\" --mods:{2} --noTFT --ignoreConflict",
-                    cached, game, modList), Work, 300);
-                if (rc != 0 || !Directory.Exists(Path.Combine(cached, "DATA", "FINAL", "Champions"))) {
-                    // The tool occasionally parses its own sub-command as a wad path
-                    // ("[INF] Process dictionary" / "src = mkoverlay") and exits 1; the same
-                    // arguments succeed on a second try (research R10).
-                    Thread.Sleep(500);
-                    rc = RunTool(ModTools, string.Format(
+                List<string> modWads = new List<string>();
+                string modWadPath = Path.Combine(modDir, "WAD", ChampionName(championId) + ".wad.client");
+                if (File.Exists(modWadPath)) modWads.Add(modWadPath);
+                else {
+                    // A mod may ship its wad under a different champion name; take whatever
+                    // single wad it has rather than failing the build.
+                    string[] any = Directory.Exists(Path.Combine(modDir, "WAD"))
+                        ? Directory.GetFiles(Path.Combine(modDir, "WAD"), "*.wad.client") : new string[0];
+                    if (any.Length == 1) modWads.Add(any[0]);
+                    else if (any.Length > 1) modWads.AddRange(any);
+                }
+                if (soundState == "ok" && Directory.Exists(SoundModDir(skinId))) {
+                    string snd = Path.Combine(SoundModDir(skinId), "WAD", ChampionName(championId) + ".wad.client");
+                    if (File.Exists(snd)) modWads.Add(snd);
+                }
+
+                string mergeError;
+                string merged = BuildChampionOverlay(game, championId, cached, modWads, out mergeError);
+                bool mergedOk = merged != null;
+                if (mergedOk) {
+                    TrimUnneededMapWads(cached, modDir);
+                } else {
+                    Log("overlay merge failed: {0}; falling back to mod-tools", mergeError);
+                    string modList = modName;
+                    if (soundState == "ok" && Directory.Exists(SoundModDir(skinId))) modList += "/" + SoundModName(skinId);
+                    int rc = RunTool(ModTools, string.Format(
                         "mkoverlay mods \"{0}\" --game:\"{1}\" --mods:{2} --noTFT --ignoreConflict",
                         cached, game, modList), Work, 300);
+                    if (rc != 0 || !Directory.Exists(Path.Combine(cached, "DATA", "FINAL", "Champions"))) {
+                        // The tool occasionally parses its own sub-command as a wad path
+                        // ("[INF] Process dictionary" / "src = mkoverlay") and exits 1; the same
+                        // arguments succeed on a second try (research R10).
+                        Thread.Sleep(500);
+                        rc = RunTool(ModTools, string.Format(
+                            "mkoverlay mods \"{0}\" --game:\"{1}\" --mods:{2} --noTFT --ignoreConflict",
+                            cached, game, modList), Work, 300);
+                    }
+                    if (rc != 0 || !Directory.Exists(Path.Combine(cached, "DATA", "FINAL", "Champions"))) {
+                        LogBuildFailureOnce(skinId, rc, "mkoverlay failed (exit={0}) for mods {1}: the mt! lines above name the tool error; it needs mods {2} and game {3}",
+                            rc, modList, Work, game);
+                        return null;
+                    }
+                    TrimUnneededMapWads(cached, modDir);
                 }
-                if (rc != 0 || !Directory.Exists(Path.Combine(cached, "DATA", "FINAL", "Champions"))) {
-                    LogBuildFailureOnce(skinId, rc, "mkoverlay failed (exit={0}) for mods {1}: the mt! lines above name the tool error; it needs mods {2} and game {3}",
-                        rc, modList, Work, game);
-                    return null;
-                }
-                TrimUnneededMapWads(cached, modDir);
                 File.WriteAllText(marker, SoundMarker.Serialize(soundState, sound.Reason, sound.EventsSha, sound.AudioSha, gkey));
 
                 // Rose still reads injection\overlay in a few places; point that path at
@@ -952,6 +1021,57 @@ static class Injector
 
                 return cached;
             } catch (Exception ex) { Log("build failed: {0}", ex.Message); return null; }
+        }
+    }
+
+    // Build the overlay champion wad ourselves instead of calling mod-tools.
+    //
+    // mkoverlay rewrites every map wad (3.4 GB, 8-21 s) for some champions - Diana and
+    // LeeSin do it with a mod that carries 100 bytes of payload, Aatrox and Akali do not.
+    // Content, size, hash correctness, wad-make format and entry existence were all ruled
+    // out by measurement (research R19); whatever the trigger is, the cost is fatal when
+    // the game is already loading. Reading the game wad, laying the mod's entries on top
+    // of the hashes they replace and writing our own wad does the same job in ~1 s and
+    // never touches a map.
+    static string BuildChampionOverlay(string game, int championId, string cached, List<string> modWadPaths, out string error)
+    {
+        error = null;
+        string champ = ChampionName(championId);
+        if (champ == null) { error = "unknown champion " + championId; return null; }
+        string gameWad = Path.Combine(game, "DATA", "FINAL", "Champions", champ + ".wad.client");
+        if (!File.Exists(gameWad)) { error = "game wad not found: " + gameWad; return null; }
+
+        RoseCslol.WadArchive src = null, mod = null;
+        try {
+            src = RoseCslol.WadArchive.Open(gameWad);
+            if (src == null || !src.IsOpen) { error = "cannot read " + gameWad; return null; }
+            RoseCslol.WadBuilder b = RoseCslol.WadBuilder.FromTemplate(src, out error);
+            if (b == null) return null;
+            foreach (RoseCslol.WadEntry e in src.Entries) b.AddFrom(src, e);
+            int overlays = 0;
+            foreach (string p in modWadPaths) {
+                if (!File.Exists(p)) continue;
+                mod = RoseCslol.WadArchive.Open(p);
+                if (mod == null || !mod.IsOpen) { Log("overlay merge: {0} is not a wad, skipped", Path.GetFileName(p)); continue; }
+                int took = 0;
+                foreach (RoseCslol.WadEntry e in mod.Entries) if (b.SetFrom(mod, e)) took++;
+                overlays += took;
+                Log("overlay merge: {0} contributed {1} entr{2}", Path.GetFileName(p), took, took == 1 ? "y" : "ies");
+                mod.Close();
+                mod = null;
+            }
+            string dst = Path.Combine(cached, "DATA", "FINAL", "Champions", champ + ".wad.client");
+            long t0 = Environment.TickCount;
+            b.Write(dst);
+            Log("overlay merge: wrote {0} with {1} entr{2} ({3} from mods) in {4} ms", Path.GetFileName(dst), b.Count,
+                b.Count == 1 ? "y" : "ies", overlays, Environment.TickCount - t0);
+            return dst;
+        } catch (Exception ex) {
+            error = ex.Message;
+            return null;
+        } finally {
+            if (mod != null) mod.Close();
+            if (src != null) src.Close();
         }
     }
 
