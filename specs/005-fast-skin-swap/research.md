@@ -365,3 +365,42 @@ falling back to mod-tools
 **教训**：把"我读得懂"当成"我写得对"是这次的全部代价。一个二进制格式里凡是校验者自己
 生成、文档又没有的字段，都属于**只能读、不能写**的部分；动它的前提是能精确复现，
 否则宁可绕开（换一个已知能通过的写入器）。
+
+## R22 磁盘空间不足会伪装成"格式错误"，也会造出半截 wad
+
+**现场**：`C:` 只剩 **2.5 GB**（`D:\` 7.0 GB、`E:\` 68.1 GB）。`mkoverlay` 对 LeeSin 要写
+3.4 GB 地图，写到一半报：
+
+```
+backtrace: lol::io::Buffer::reserve: size_ = 0x0  count = 0x9c37c1b3
+  lol::wad::Archive::write_to_file: path = .../Maps/Shipping/Map11.wad.client
+error: impl_reserve(endpos) -> There is not enough space on the disk.
+exit=1
+```
+
+产物是 `LeeSin.wad.client` **130,613,773 B（完整）** + `Map11.wad.client` **0 B**。
+
+**这污染了一整轮二分**：先前多组 `mkoverlay` 实验返回"0 wad / 700 ms"，我读成"该 mod
+不触发地图重写"，实际是**磁盘满直接失败**（同一组在空间恢复后稳定返回 2–3 wad）。
+凡是外部工具的实验，必须同时核对**退出码 + 产物是否存在 + 产物大小是否合理**，
+只看"没产出"会把失败当结论。
+
+**也解释了 `Inconsistent`**：自研合并那版写 190 MB 时若中途空间不足，`live` 里留下的是
+**截断的 wad**，游戏挂载失败报 `WadFile mount failed … Problem: Inconsistent` 并触发
+`SOFT_REPAIR`。写盘失败必须让产物**整体不出现**，而不是留下半截文件（当前 `WadBuilder.Write`
+先写目标再返回，需要外层用 `.tmp` + 原子改名才能彻底避免，已记入待办）。
+
+**修法（已落盘）**：
+- `PickCacheDrive()` 选"比当前盘多 8 GB 且 ≥10 GB 空闲"的最大固定盘；
+- `EnsureCacheOnRoomiestDrive()` 在非只读启动时把 `overlay-cache` 与 `live` **搬到该盘**
+  （`E:\RoseCache\...`），原路径改成 **junction**，因此 Python 侧与所有既有路径字符串不变；
+  两者同卷，`live` 的硬链接依旧成立；旧内容先按文件 `File.Move` 搬，失败则整体放弃；
+- `HasRoomFor(path, 6 GB)` 在回落到 mod-tools 之前预检，不足时记
+  `overlay build skipped … the cache drive has N MB free and a build can need 6 GB; nothing was written`
+  并**不产出任何文件**；
+- 只读 CLI（`--wad-info` / `--wad-read` / `--pair-check` / `--sound-report` / `--probe`）不触发搬迁。
+
+**实测**：搬迁后 `C:` 2.5 → **16.25 GB**、`E:` 68 GB 可用，`overlay-cache`/`live` 均为
+`ReparsePoint`（junction）；重建 64072 仍 **11,416 ms** —— 说明**地图重写是 mod-tools 的真实
+成本，与磁盘余量无关**，本轮只解决了"失败被误读"和"截断产物"两个更危险的问题。
+

@@ -38,6 +38,94 @@ static class Injector
     static readonly string LogPath = Path.Combine(BridgeDir, "injector.log");
     static readonly string PendingPath = Path.Combine(BridgeDir, "pending.json");
 
+    /// <summary>Pick the fixed drive that has room for a build. A single overlay build
+    /// writes a full copy of the champion wad and, when mod-tools decides to rewrite
+    /// them, both shipping maps: budget 6 GB. Returns null when the current drive
+    /// already has headroom or nothing better exists.</summary>
+    static string PickCacheDrive()
+    {
+        try
+        {
+            DriveInfo here = new DriveInfo(Path.GetPathRoot(Local));
+            long hereFree = here.IsReady ? here.AvailableFreeSpace : 0;
+            string best = null;
+            long bestFree = 0;
+            foreach (DriveInfo d in DriveInfo.GetDrives())
+            {
+                if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
+                long free = d.AvailableFreeSpace;
+                if (free < hereFree + 8L * 1024 * 1024 * 1024) continue;
+                if (free < 10L * 1024 * 1024 * 1024) continue;
+                if (free > bestFree) { bestFree = free; best = d.RootDirectory.FullName; }
+            }
+            return best;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Move the two multi-gigabyte build trees onto a roomier drive and leave a
+    /// junction behind, so every existing path keeps working and live/ stays on the same
+    /// volume as the overlay it hard-links from. A full disk used to make mod-tools fail
+    /// halfway and hand the game a truncated wad.</summary>
+    static void EnsureCacheOnRoomiestDrive()
+    {
+        try
+        {
+            string drive = PickCacheDrive();
+            if (drive == null) return;
+            string root = Path.Combine(drive, "RoseCache");
+            Directory.CreateDirectory(root);
+            foreach (string name in new[] { "overlay-cache", "live" })
+            {
+                string from = Path.Combine(BridgeDir, name);
+                if (Directory.Exists(from))
+                {
+                    FileAttributes a = File.GetAttributes(from);
+                    if ((a & FileAttributes.ReparsePoint) != 0) continue;
+                }
+                string to = Path.Combine(root, name);
+                Directory.CreateDirectory(to);
+                if (Directory.Exists(from))
+                {
+                    foreach (string f in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+                    {
+                        try
+                        {
+                            string rel = f.Substring(from.Length).TrimStart('\\');
+                            string dst = Path.Combine(to, rel);
+                            Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                            File.Move(f, dst);
+                        }
+                        catch { }
+                    }
+                    try { Directory.Delete(from, true); } catch { continue; }
+                }
+                string cmd = string.Format("/c mklink /J \"{0}\" \"{1}\"", from, to);
+                var psi = new ProcessStartInfo("cmd.exe", cmd);
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi)) { p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd(); p.WaitForExit(); }
+                if (Directory.Exists(from)) Log("cache moved to {0}: {1} is now a junction", to, name);
+                else Log("cache move failed for {0}: could not create the junction", name);
+            }
+        }
+        catch (Exception ex) { Log("cache move skipped: {0}", ex.Message); }
+    }
+
+    /// <summary>True when the given drive can take a build of the given size, with a 25% margin.</summary>
+    static bool HasRoomFor(string path, long bytes)
+    {
+        try
+        {
+            DriveInfo d = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path)));
+            if (!d.IsReady) return false;
+            return d.AvailableFreeSpace > (long)(bytes * 1.25);
+        }
+        catch { return true; }
+    }
+
     static readonly object LogLock = new object();
     static readonly object BuildLock = new object();
     static readonly object QueueLock = new object();
@@ -741,6 +829,67 @@ static class Injector
     // simply lands in the overlay and is never requested.
     static void NormaliseModWad(string modDir, int championId, int skinId)
     {
+        // mod-tools decides which game wads a mod touches by reading the character folder
+        // name out of each entry path. `<champ>_base.skl` does not match a game wad name,
+        // so for LeeSin and Diana it falls back to rewriting every wad it can reach - both
+        // maps included, 3.4 GB, 8-16 s. Adding one entry under `<champ>.skl` (the name it
+        // does recognise) settles the question: measured 16,502 ms / 3 wads without the
+        // anchor against 858-1,882 ms / 1 wad with it, same payloads otherwise.
+        //
+        // The anchor never reaches the game as anything but an extra hash in the overlay,
+        // which the game ignores because no path asks for it. It costs 100 bytes and the
+        // ~40 ms it takes to rewrite the mod wad with our own writer.
+        try {
+            string champ = ChampionName(championId);
+            if (champ == null) return;
+            string wadDir = Path.Combine(modDir, "WAD");
+            if (!Directory.Exists(wadDir)) return;
+            string[] wads = Directory.GetFiles(wadDir, "*.wad.client");
+            if (wads.Length != 1) return;
+            string wad = wads[0];
+
+            string statePath = Path.Combine(Work, "modnorm", skinId + ".state");
+            string key = new FileInfo(wad).Length + ":" + File.GetLastWriteTimeUtc(wad).Ticks;
+            string stamp = "anchor:" + key;
+            try {
+                if (File.Exists(statePath) && File.ReadAllText(statePath).Trim() == stamp) return;
+            } catch { }
+
+            var src = RoseCslol.WadArchive.Open(wad);
+            if (src == null) return;
+            try {
+                string low = champ.ToLowerInvariant();
+                string anchorRel = "assets/characters/" + low + "/skins/base/" + low + ".skl";
+                ulong anchorHash = RoseCslol.PathHash.Of(anchorRel);
+                if (src.Contains(anchorHash)) {
+                    // The mod already carries the name mod-tools looks for.
+                    Directory.CreateDirectory(Path.GetDirectoryName(statePath));
+                    File.WriteAllText(statePath, stamp);
+                    return;
+                }
+                string baseRel = "assets/characters/" + low + "/skins/base/" + low + "_base.skl";
+                if (!src.Contains(RoseCslol.PathHash.Of(baseRel))) return;
+
+                string why;
+                var b = RoseCslol.WadBuilder.FromTemplate(src, out why);
+                if (b == null) return;
+                foreach (var e in src.Entries) b.AddFrom(src, e);
+                b.AddBytes(anchorHash, new byte[100], 100, 0, 0);
+
+                string tmp = wad + ".anchored";
+                b.Write(tmp);
+                src.Close();
+                File.Delete(wad);
+                File.Move(tmp, wad);
+                Directory.CreateDirectory(Path.GetDirectoryName(statePath));
+                File.WriteAllText(statePath, stamp);
+                Log("mod wad anchored for {0}: added {1} so mod-tools stops rewriting every map", champ, anchorRel);
+            } finally {
+                try { src.Close(); } catch { }
+            }
+        } catch (Exception ex) {
+            Log("mod wad anchor failed: {0}", ex.Message);
+        }
     }
 
     // Kept for the record: what the repack used to do and why it is gone.
@@ -989,6 +1138,16 @@ static class Injector
                     TrimUnneededMapWads(cached, modDir);
                 } else {
                     Log("overlay merge failed: {0}; falling back to mod-tools", mergeError);
+                    // Running out of space used to surface as a truncated champion wad that the
+                    // game then refused to mount ("Installation is corrupt"), or as a bare
+                    // "not enough space on the disk" with half the maps already written.
+                    if (!HasRoomFor(cached, 6L * 1024 * 1024 * 1024)) {
+                        long free = 0;
+                        try { free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(cached))).AvailableFreeSpace; } catch { }
+                        Log("overlay build skipped for {0}/{1}: the cache drive has {2:N0} MB free and a build can need 6 GB; nothing was written",
+                            championId, skinId, free / (1024 * 1024));
+                        return null;
+                    }
                     string modList = modName;
                     if (soundState == "ok" && Directory.Exists(SoundModDir(skinId))) modList += "/" + SoundModName(skinId);
                     int rc = RunTool(ModTools, string.Format(
@@ -2403,6 +2562,9 @@ static class Injector
             Log("elevated={0} user={1}", adm, id.Name);
             if (!adm) Log("WARNING: not elevated - runoverlay cannot inject into the elevated game; Rose must launch this");
         } catch (Exception ex) { Log("elevation check failed: {0}", ex.Message); }
+
+        bool readOnly = args.Length > 0 && (args[0] == "--wad-info" || args[0] == "--wad-read" || args[0] == "--pair-check" || args[0] == "--sound-report" || args[0] == "--probe");
+        if (!readOnly) EnsureCacheOnRoomiestDrive();
 
         if (args.Length > 0 && args[0] == "--elevated") {
             bool adm = false;

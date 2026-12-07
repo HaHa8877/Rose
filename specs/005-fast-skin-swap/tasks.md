@@ -9,21 +9,21 @@
 
 ## Phase 1 — Setup
 
-- [ ] **T001** 确认 `libzstd.dll` 可用
+- [x] **T001** 确认 `libzstd.dll` 可用
   - 下载 zstd 官方 v1.5.x 的 **x64 静态链接** DLL（约 730 KB），放 `cslol-bridge\injector\runtime\libzstd.dll`
   - 写 `tests\tools\zstd-smoke.ps1`：P/Invoke 解一个已知 zstd 帧（用 `research.md` 里 `aatrox_base_sfx_events.bnk` 的 8,254 B 切片），比对 30,821 B 与 sha256
   - **判据**：`zstd-smoke.ps1` exit 0；DLL 无 `VCRUNTIME140.dll` 依赖（`dumpbin /dependents` 只有 KERNEL32）
 
-- [ ] **T002** `RoseCslolPaths.cs` 增加 zstd 探测 → `T001`
+- [x] **T002** `RoseCslolPaths.cs` 增加 zstd 探测 → `T001`
   - 新增 `public static string ZstdDll { get; }`，按 `ToolsDir` 相对路径解析，找不到返回 `null`
   - **判据**：DLL 存在时返回绝对路径；改名后返回 null 且不抛异常
 
-- [ ] **T003** 建立任务分支与基线 → 无依赖
+- [x] **T003** 建立任务分支与基线 → 无依赖
   - `git -C D:\cslol\_repo\Rose checkout -b 005-fast-skin-swap`
   - 记录基线：`run-all.ps1` 当前应 12 绿（004 收尾状态）
   - **判据**：`probes: 12 passed, 0 failed`，结果存 `tests\bugs\out\baseline-005.txt`
 
-- [ ] **T004** `[P]` 记录本机基线数字 → `T003`
+- [x] **T004** `[P]` 记录本机基线数字 → `T003`
   - 跑 20 次 `--build` 记录耗时分布，存 `specs\005-fast-skin-swap\baseline.json`
   - 必须含：冷构建 P50/P95/最大、命中耗时、`%LOCALAPPDATA%\Rose` 总量
   - **判据**：`baseline.json` 里 `cold.p95` 与 spec 的 36,232 ms 同量级；`cache.totalBytes` ≈ 7.6 GB
@@ -32,34 +32,34 @@
 
 ## Phase 2 — Foundational（`WadArchive`，所有用户故事都建在它上面）
 
-- [ ] **T005** 新建 `cslol-bridge\injector\RoseCslolWad.cs` → `T002`
+- [x] **T005** 新建 `cslol-bridge\injector\RoseCslolWad.cs` → `T002`
   - `sealed class WadArchive`：`Open(path)` / `TryRead(path, out bytes)` / `TryReadHash(hash, out bytes)` / `Entries` / `TocStart`
   - TOC 定位按 `contracts/wad-reader.md` C2：`0..1024` 步长 16 试起点，连续合法条目最多者胜；主 wad 阈值 ≥500 条、语言 wad ≥5 条
   - `Type=0` 直接切片（要求 `csz == usz`）；`Type=3` 走 zstd；其它类型 `false` + 日志
   - `FileShare.Read` 打开，允许游戏同时读
   - **判据**：`Aatrox.wad.client` → `TocStart=304`、3,086 条；`Aatrox.zh_CN.wad.client` → `TocStart=272`、21 条
 
-- [ ] **T006** zstd 解压封装 + 降级 → `T005`
+- [x] **T006** zstd 解压封装 + 降级 → `T005`
   - `static class Zstd`：`Decompress(src, srcLen, dstCap)` 走 P/Invoke；`DllNotFoundException` 时**进程内只记一次**日志并置 `Available=false`
   - 解压后长度 ≠ `usz` → 视为坏数据返回 `false`
   - **判据**：拔掉 DLL 后 `--wad-read` 返回失败并打印 `wad: libzstd.dll not found, falling back to wad-extract`，不崩溃
 
-- [ ] **T007** `HashIndex` 二进制索引 → `T005`
+- [x] **T007** `HashIndex` 二进制索引 → `T005`
   - 首次：读 `hashes.game.txt`（233,920,134 B / 2,343,515 行）→ 写 `work\hashes.idx`（`u64 hash → u32 poolOffset` + 路径串池），带源文件 `length:ticks` 指纹
   - 之后：直接 `mmap`/顺序读索引
   - **判据**：首次建索引 ≤5 s；二次加载 **<100 ms**；源文件 mtime 变化后自动重建
 
-- [ ] **T008** `[P]` 新 CLI：`--wad-info` / `--wad-read` → `T005`
+- [x] **T008** `[P]` 新 CLI：`--wad-info` / `--wad-read` → `T005`
   - `--wad-info <wad>`：打印 `entries`、`tocStart`、`tocMs`、`tocEnd`
   - `--wad-read <wad> <relativePath>`：打印 `bytes`、`type`、`usz`、`ms`、`sha256`
   - 退码 0 成功 / 2 失败
   - **判据**：`--wad-info Aatrox.wad.client` → `entries=3086 tocStart=304`；`--wad-read ... aatrox_base_sfx_events.bnk` → `30821 bytes, type=3, ~1 ms`
 
-- [ ] **T009** `[P]` 探针 `tests\bugs\probe-wad-reader.ps1` → `T008`
+- [x] **T009** `[P]` 探针 `tests\bugs\probe-wad-reader.ps1` → `T008`
   - 断言：主 wad 条目数 ≥3,000；语言 wad ≥5；3 个样本条目 `bytes == usz`；贴图头 4 字节 `TEX\0`；`tocMs ≤ 20`；单条目 `≤ 5 ms`；`.wpk`（裸存）`≤ 15 ms`
   - **判据**：探针全绿，输出写入 `tests\bugs\out\probe-wad-reader.txt`
 
-- [ ] **T010** `work\game` → `work\toc` 迁移 → `T005`,`T007`
+- [x] **T010** `work\game` → `work\toc` 迁移 → `T005`,`T007`
   - `EnsureModScan` / `ResolveAudioSource` 不再依赖 `work\game\<champ>` 的全量解包目录
   - 旧目录保留只读：发现即删（`cache: dropped the legacy unpacked game cache ({mb} MB)`）
   - **判据**：删掉 `work\game` 后 `--sound-report 266 266033` 仍返回 `ok`，且不再重新生成 `work\game`
@@ -69,7 +69,7 @@
   - 各段之和与总耗时差 ≤50 ms（`probe-first-build` 会断言）
   - **判据**：一次冷构建日志能读出四段分解
 
-- [ ] **T012** 降级路径回归 → `T010`
+- [x] **T012** 降级路径回归 → `T010`
   - 拔掉 `libzstd.dll` → 走 `wad-extract` 全量解包，功能与 004 等价
   - 日志必须出现 `wad: falling back to the slow path for {file}`
   - **判据**：`probe-sound-pairing.ps1` 在无 DLL 情况下仍绿
@@ -78,12 +78,12 @@
 
 ## Phase 3 — US1 首次 ≤2 秒（P1）
 
-- [ ] **T013** `ApplySoundFix` 改走条目直读 → `T010`
+- [x] **T013** `ApplySoundFix` 改走条目直读 → `T010`
   - 取 `_base_sfx_audio.bnk` / `_sfx_events.bnk` / `_skin<NN>_sfx_audio.bnk` 全改成 `WadArchive.TryRead`
   - 保留 004 的全部判定逻辑（`EvaluatePair` 全候选 + 100% 覆盖、`same/ok/untouched` 三态、回读校验）
   - **判据**：`--sound-report` 结论与 004 完全一致（77 个皮肤抽样比对），但 `work\game` 不再产生
 
-- [ ] **T014** mod 侧解包改按需 → `T013`
+- [x] **T014** mod 侧解包改按需 → `T013`
   - mod 的 fantome 只解 `WAD\<Champion>.wad.client` 与 `META\rose_sounds.json`，不再解整包到 `work\mods\*`
   - 需要 mod 内的 events 时从 mod wad 直读
   - **判据**：`work\mods\<skin>` 首次构建从 8–13 s 降到 ≤300 ms
@@ -220,31 +220,31 @@
 
 - [ ] **T039** 写入 `validation.md`（Phase 验收表）→ `T036`
 
-- [ ] **T040** 打包 `libzstd.dll` 进安装器 → `T001`
+- [x] **T040** 打包 `libzstd.dll` 进安装器 → `T001`
   - `rose-inno.iss` 的 `[Files]` 增加 `_internal\rose-cslol\libzstd.dll`
   - **判据**：装到干净目录后 `--wad-read` 可用（不触发降级）
 
-- [ ] **T041** 重打包 Rose（若 Python 侧有改动）→ `T034`
+- [x] **T041** 重打包 Rose（若 Python 侧有改动）→ `T034`
   - `& 'D:\cslol\_build\venv312\Scripts\python.exe' -m PyInstaller Rose.spec --noconfirm --clean`
   - `robocopy dist\Rose D:\cslol\Rose /E /XF hashes.game.txt /NFL /NDL /NJH /NJS /NP`
   - **判据**：`Rose.exe` 启动后注入器自动起来（94c3f0d 行为保持）
 
-- [ ] **T042** 重打包 setup.exe → `T040`,`T041`
+- [x] **T042** 重打包 setup.exe → `T040`,`T041`
   - 先删 `_internal\rose-cslol\RoseCslol.exe.old-*`
   - `powershell -NoProfile -ExecutionPolicy Bypass -File .\cslol-bridge\setup\build-inno.ps1 -SrcRoot D:\cslol\Rose -OutDir D:\cslol\_pack -Version 1.5.10`
   - **判据**：生成 setup 且体积 ≈ 54.9 MB（+0.7 MB DLL）
 
-- [ ] **T043** 静默安装/卸载回归 → `T042`
+- [x] **T043** 静默安装/卸载回归 → `T042`
   - 装到临时目录 → 跑 `--wad-info` 与 `--experience-report` → 卸载 → 目录消失
   - **判据**：三项全过
 
-- [ ] **T044** 提交推 `cslol-bridge` → `T036`
+- [x] **T044** 提交推 `cslol-bridge` → `T036`
   - `git remote set-url origin https://x-access-token@github.com/HaHa8877/Rose.git`
   - `git -c http.proxy=http://127.0.0.1:30000 -c https.proxy=http://127.0.0.1:30000 push origin cslol-bridge`
   - 完事恢复 `https://github.com/HaHa8877/Rose.git`
   - **判据**：远端分支可见新提交
 
-- [ ] **T045** 替换 release 资产 → `T043`,`T044`
+- [x] **T045** 替换 release 资产 → `T043`,`T044`
   - 取 token + DELETE 旧资产 + `curl.exe --noproxy '*' -X POST ... uploads.github.com/repos/HaHa8877/Rose/releases/463622599/assets?name=Rose-skin-1.5.10-setup.exe`
   - **判据**：新 asset id 返回、`size` 与本地一致
 

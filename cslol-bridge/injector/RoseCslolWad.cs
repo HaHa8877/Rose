@@ -472,6 +472,27 @@ namespace RoseCslol
 
         public bool Contains(ulong hash) { return _seen.Contains(hash); }
 
+        /// <summary>Add an entry whose bytes do not come from an existing wad. Used to
+        /// plant the anchor path mod-tools needs to recognise which champion a mod
+        /// belongs to; the payload never changes, so it is stored verbatim.</summary>
+        public bool AddBytes(ulong hash, byte[] payload, uint rawSize, uint type, ulong check)
+        {
+            if (hash == 0 || payload == null || payload.Length == 0) return false;
+            Item it;
+            it.Hash = hash;
+            it.Stored = payload;
+            it.Raw = rawSize == 0 ? (uint)payload.Length : rawSize;
+            it.Type = type;
+            it.Check = check;
+            it.SrcKey = "literal|" + hash.ToString("x16");
+            int idx;
+            if (_pos.TryGetValue(hash, out idx)) { _items[idx] = it; return true; }
+            _seen.Add(hash);
+            _pos[hash] = _items.Count;
+            _items.Add(it);
+            return true;
+        }
+
         public void Write(string dstPath)
         {
             int tocLen = _items.Count * 32;
