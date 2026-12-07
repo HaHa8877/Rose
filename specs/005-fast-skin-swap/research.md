@@ -1,0 +1,236 @@
+# Research — 005 快速换肤
+
+本文件记录实现前的实测证据。所有数字都在这台机器上跑出来，命令与样本路径一并留档，便于复核。
+
+---
+
+## R1. WAD v3.4 容器格式（决定"不整包解压"是否可行）
+
+样本：`D:\wegameapps\英雄联盟\Game\DATA\FINAL\Champions\Aatrox.wad.client`（115,026,307 B）
+
+### 结构
+
+```
+0 .. TOC_START      头部（magic "RW" + major=3 + minor=4 + 12 字节不透明字段）
+TOC_START .. TOC_END  条目表，每条 32 字节
+TOC_END .. EOF        条目数据，zstd 帧或裸字节
+```
+
+头部之后到条目表之间的那 12 字节不是 TOC 偏移（按旧社区布局 `off 16` 读出 3,456,175,716 > 文件长度，直接排除）。
+
+### 条目布局（32 字节，小端）
+
+| 偏移 | 类型 | 含义 |
+|---|---|---|
+| +0 | u64 | 路径哈希（与 `hashes.game.txt` 的第一列完全一致） |
+| +8 | u32 | 数据偏移（相对文件开头） |
+| +12 | u32 | 压缩后大小 |
+| +16 | u32 | 解压后大小 |
+| +20 | u32 | 条目类型（`3` = zstd 压缩，`0` = 裸字节） |
+| +24 | u64 | 校验/保留 |
+
+`TOC_START` 因文件而异，**必须动态定位**：
+
+- `Aatrox.wad.client` → **304**，3,086 条，`TOC_END` = 99,056
+- `Aatrox.zh_CN.wad.client` → **272**，21 条
+
+定位办法：在 `0..1024` 上按 16 步长试起点，对每个起点连续解析，取"连续合法条目数最多"的那个。判据 `csz > 0 && usz > 0 && off + csz <= filesize && off >= 头部`。Aatrox 上 3,086 条在第一轮就压倒其它候选。
+
+### 数据编码
+
+- `typ = 3`：条目数据是 **zstd 帧**，魔数 `28 b5 2f fd`
+- `typ = 0`：`csz == usz`，**裸字节**，直接切片即可（`.wpk` 这类已压缩的大文件走这条）
+
+### 验证
+
+| 条目 | TOC 声明 usz | 实测解压 |
+|---|---|---|
+| `aatrox_base_sfx_events.bnk` | 30,821 | 30,821 ✓ |
+| `aatroxloadscreen_33.tex` | 86,252 | 86,252 ✓（头部 `TEX\0`） |
+| `aatrox_skin33_vo_events.bnk`（zh_CN） | 21,943 | 21,943 ✓ |
+| `aatrox_skin33_vo_audio.wpk`（zh_CN） | 15,917,649 | 15,917,649，typ=0 裸存 ✓ |
+
+哈希可解析率：3,086 条里 **3,077 条**能在 `hashes.game.txt` 里查到路径（99.7%）。剩下 9 条是打包器写入的伪条目（与 004 里 `e1cdb84dcb89036d.bnk`、`42919b6e246c38b7.bnk` 同类），保留但不解析名字。
+
+---
+
+## R2. 性能基准（"2 秒冷构建"是否站得住）
+
+| 动作 | 实测 |
+|---|---|
+| 解析整个 TOC（Aatrox，3,086 条） | **4.1 ms** |
+| 取单个压缩条目 `_base_sfx_events.bnk`（8,254 B → 30,821 B） | **1.0 ms** |
+| 取单个贴图 `loadscreen_33.tex`（70,130 B → 86,252 B） | **2.1 ms** |
+| `mkoverlay` 合并 `rose_266033/sndfix_266033` | **1,555 ms** |
+| 现在"解整包"路径（`wad-extract` 3,087 个文件落盘） | **11,000–13,000 ms** |
+
+结论：按条目取数把"找 base/skin 音效、取加载图、抽台词"的代价从**十几秒**降到**十毫秒级**；剩余成本就是 `mkoverlay` 的 1.5 秒。冷构建目标 2 s 成立。
+
+现状慢的根因也由此定死：`work\game\<champ>` 为了省盘只留 `.bnk` + `index.json`，于是每个新英雄都要重新全量解包（11–13 s）才能知道有哪些 bank。
+
+---
+
+## R3. zstd 在注入器（C# / .NET 4.x）怎么落地
+
+注入器是 `csc` 直编的 .NET Framework 4.x，没有 NuGet，内置库没有 zstd。
+
+三个候选：
+
+1. **P/Invoke 官方 `libzstd.dll`**（约 730 KB，BSD）——`DllImport("libzstd.dll") ZSTD_decompress(dst, dstCap, src, srcSize)`。一行调用，风险最低。安装包新增一个文件，`RoseCslolPaths` 加一条存在性校验。
+2. 纯 C# 移植（ZstdSharp 之类）——无外部文件，但等于把 ~5,000 行第三方代码塞进 `csc` 单文件编译，维护成本高。
+3. 交给 `wad-extract.exe` 子进程——它只支持整包解，等于放弃本方案的收益。
+
+**选 1**：`libzstd.dll` 随包分发，加载失败时降级回老的整包解包路径（功能不丢，只是慢），并在日志里明说。
+
+`typ = 0`（裸存）不需要 zstd，直接 `seek` + `read`。
+
+---
+
+> **实现阶段修正（2026-12-06）**：实际选了 PyTorch 环境里那份 `libzstd.dll`（635,904 B / **1.5.5**），
+> 并发现它导入 `VCRUNTIME140.dll`（176,488 B）+ UCRT 的 api-ms-win-crt-*。也就是说注入器不再
+> 是"零外部依赖"——随包要带两个 DLL。UCRT 在 Win10+ 由系统提供，`VCRUNTIME140.dll` 可再分发。
+> 绑定方式改为 `LoadLibraryW` + `GetProcAddress` 显式加载绝对路径，原因见 R11。
+
+## R4. 路径哈希表 —— **已被推翻，改为自算**
+
+`hashes.game.txt`：233,920,134 B，**2,343,515 行**，格式 `<16 位小写 hex> <小写正斜杠路径>`。
+纯文本加载实测 **3,400 ms**。
+
+**但实现阶段发现这张表根本不需要**：路径哈希就是 **XXH64(seed 0)**，大小写敏感、正斜杠分隔。
+实测 `XXH64("assets/characters/aatrox/skins/base/aatroxloadscreen.tex") == b7a434886d1ce5e6`，
+与表里那一行完全一致。于是 `RoseCslolWad.PathHash.Of(rel)` 自算即可：
+
+- 对已知路径**零依赖**、零 I/O、纳秒级；
+- 能拿到表里**没有**的条目——所有加载画面 `_le` 边框贴图就不在表里；
+- 表里还有**错的**条目（`aatrox_base_sfx_events.bnk` 表里写 `635854d74ad024f7`，自算
+  `6c68146a41f0cfe3` 才命中 TOC），说明表混了别的游戏版本的哈希。
+
+保留 `HashIndex`（`work\hashes.idx`）只作两种用途：①探索未知路径的反向查询
+（`u64 → path`）②`--wad-read` 里自算 miss 时的兜底。索引只收录有用模式
+（`_sfx_*.bnk`、`_vo_*`、`loadscreen*.tex`、`.skl/.skn`、`skin0.bin` 等），实测 212 KB。
+
+## R5. `mkoverlay` 仍然不可省
+
+`cslol-dll` 是**整 wad 替换**：overlay 里出现的 `Aatrox.wad.client` 会整体顶替游戏原文件，条目级合并由 `mkoverlay` 预先完成。所以"只放改动的几个文件"会让游戏读不到其余条目。
+
+因此每个皮肤的 overlay 必然是一份完整的 champion wad（Aatrox 106.7 MB / Orianna 73 MB）。这是"每皮肤 100+ MB"的物理来源，也是为什么缓存预算只能是 3–4 个（见 SC-002 的 500 MB）。
+
+`mkoverlay` 1.5 s 的代价可接受；它附带打包地图的问题已由 004 的 `TrimUnneededMapWads` 处理。
+
+---
+
+## R6. 游戏更新会替换哈希表与 wad
+
+`utils\download\hash_updater.py` 会从 CommunityDragon 拉 9 个分片重写 `hashes.game.txt`（原地覆写，保留安装器建的硬链接）。所以：
+
+- 任何"按旧路径哈希缓存"的产物都要带指纹（`size:mtime`），游戏一更新即失效。
+- 004 已有的 `overlay cache stale: the game wad changed` 机制可复用。
+
+---
+
+## R7. 台词（VO）的真实结构
+
+- VO **不在** champion wad，在语言 wad：`Aatrox.en_US.wad.client`（101,813,121 B）、`Aatrox.zh_CN.wad.client`（125,508,577 B）。
+- 每组三个文件：`..._vo_audio.bnk`（**48 B，空索引**）、`..._vo_audio.wpk`（**15.9–17.9 MB，音频主体**）、`..._vo_events.bnk`（21–28 KB，事件表）。
+- `.wpk` 是 `typ = 0` 裸存，可以零拷贝切片；`.bnk` 才需要 zstd。
+- mod 自己的 `rose_sounds.json` **已经写明**要复制哪几个（`localized: true` + `wad: "Aatrox"`），我们此前完全没读。
+- 因此"三件套"必须一起写：只换 `_vo_audio.bnk` 而漏 `.wpk` = 静音；只换 `.wpk` 而漏 `_vo_events.bnk` = 事件对不上。
+
+## R8. 加载画面
+
+- 每个皮肤两张：`skins\<skinNN>\<champ>loadscreen_NN.tex`（86,252 B）与 `..._le.tex`（边框变体，同样 86,252 B）。
+- 都在 champion wad，`typ = 3`，2.1 ms 可取。
+- 皮肤**显示名**不在这里：它在 `Global.zh_CN.wad.client` 的 `data/menu/en_us/lol.stringtable`（全局字符串表，改它会影响所有英雄），且客户端只认自己拥有的 skinId。所以 FR-014 只要求"对不上要明示"，不承诺改名字。
+
+## R9. 缓存预算的算术
+
+| 项 | 单份 | 说明 |
+|---|---|---|
+| overlay（champion wad 全量） | 73–150 MB | `mkoverlay` 产物，必须完整 |
+| 条目索引（TOC 解析结果） | ~50 KB | 3,086 条 × 16 B |
+| 语言 wad 的 VO 切片 | 0 | 直接从游戏文件读，不落盘 |
+
+500 MB 预算 → **LRU 保留 3–4 个 overlay**，其余按需重建（重建 ≈ 1.6 s）。这正好满足"像 Aatrox 一样快"（命中 0 ms）与"不留大缓存"（上限 500 MB）两个互相拉扯的诉求。
+
+## R10. 待验证（实现阶段补）
+
+- V1 `libzstd.dll` 在 32/64 位与 `csc /platform:anycpu` 的加载行为（预期 x64 进程内正常）。
+- V2 索引二进制在 2.34M 行下的 mmap 读时延。
+- V3 `typ` 字段出现其它值时（本次见到 0 和 3）的兜底：不认识的类型整条跳过并记日志。
+- V4 语言 wad 的 TOC 起点是否只有 272 一种（抽样 3 个英雄复核）。
+
+## R11. zstd 的落地方案（V1 结论，已实测）
+
+选的 DLL：`anaconda3\envs\pytorch\Library\bin\libzstd.dll`（**635,904 B / 1.5.5**）。
+PE 导入表（自行解析，未用 dumpbin）：`KERNEL32.dll`、`VCRUNTIME140.dll`、
+`api-ms-win-crt-{heap,runtime,stdio,utility,time}-l1-1-0.dll`。
+
+- 随包多带 `VCRUNTIME140.dll`（176,488 B，微软可再分发）；UCRT 由 Win10+ 自带。
+- **用 `LoadLibraryW` + `GetProcAddress` 显式绑定，不用 `[DllImport("libzstd.dll")]`**：
+  后者走标准搜索顺序，系统 PATH 上任何一份别的 libzstd（比如某些 Anaconda 环境）都可能
+  被抢先解析，加载到 1.4.x 后行为差异难以排查。显式加载绝对路径能把这件事锁死，
+  加载失败也能量出原因（`Zstd.UnavailableReason`）。
+- 落地位置 `cslol-bridge\injector\runtime\{libzstd.dll,vcruntime140.dll}`，
+  注入器按 `BaseDirectory\runtime\libzstd.dll` → `BaseDirectory\libzstd.dll` 顺序找。
+- 零依赖的老说法作废：这套工具链里原本只有 Rust 静态 CRT 的几个 exe（`mod-tools` /
+  `wad-extract` / `wad-make` / `cslol-dll` 只链 KERNEL32[+USER32]），现在注入器自己
+  多了两个 DLL。安装包体积 +812 KB。
+
+## R12. TOC 定位算法与 `typ` 字段不可靠（V3 结论）
+
+TOC 起点**因文件而异**（主 wad 272 或 304，语言 wad 272），不能写死。定位算法：
+
+```
+for start in 0 .. 1024 step 16:
+    TryParseToc(start)   # 第一条不合法就停
+取"连续合法条目最多"的那个 start
+```
+
+合法判据只用自洽性，**不看 `typ`**：
+`hash != 0 && stored != 0 && raw != 0 && off + stored <= fileSize && off >= start + count*32 + 32`，
+外加 `stored/raw <= 512 MB` 挡垃圾值。错位起点会立刻得到 0 条，所以误判几乎不可能。
+
+**教训**：`typ`（+20）实测出现 `130940964`、`298713140`、`145489972` 这类垃圾值，
+早期版本用 `typ > 4 → break` 把 TOC 提前截断，只解出 4 条。改成"裸存用
+`stored == raw` 判断、压缩用帧头 magic `28 b5 2f fd` 判断"之后才正常。
+`typ` 只保留 `3`（zstd）与 `0`（裸存）两个观察值，不作为判据。
+
+另一条硬规则：`stored == raw` 时**直接切片**，不要喂给 zstd——裸存数据送进
+`ZSTD_decompress` 会返回 bad-frame，而这条路径覆盖了所有 `.wpk`（15–18 MB 的 VO 主体）。
+
+## R13 — zstd 帧的 content size 不可信，TOC 才是权威
+
+**症状**：T010 换掉 `wad-extract` 后，冷构建从 30,938 ms 只降到 2,664 ms，其中 `pair` 段仍占 2,377 ms，
+而真正做匹配的第一次迭代只花 13 ms（`classify 13 ms state ok (99/99)`）。
+
+**定位过程**（三次二分）：
+
+1. 加 `pair trace: audio {0} ms, base {1} ms, first-match {2} ms` → `audio 1, base 23, first-match 2373`，
+   说明 2,350 ms 在「拿到 base bank」与「第一次 ClassifyFiles」之间。
+2. 该区间只剩 `events` 列表构造：`FindModEvents`（有一行日志，5 ms）+ `MaterialiseModEntry`（**无日志**）。
+3. 把 `MaterialiseModEntry` 的 `catch { return null; }` 改成打印原因，一次命中：
+   `mod entry: read …aatrox_base_sfx_events.bnk failed: zstd: unknown-content-size`。
+
+**根因**：`Zstd.TryDecompress` 把 `ZSTD_getFrameContentSize` 返回 `ulong.MaxValue`（帧头未写 content size）
+当作解码失败。游戏 bank 里的 zstd 帧普遍不写 content size，于是每个 mod events 都解不出来 →
+`events.Count == 0` → 静默降级到 `EnsureModScan`（`wad-extract` 全量枚举 mod wad）→ 2.3 秒。
+**这是一条"失败即降级"掩盖了真实错误的典型路径，日志里完全看不出来。**
+
+**修法**：TOC 里的 `rawSize` 本来就是权威，优先用它分配缓冲；只有 `rawSize == 0` 时才回落到帧头，
+帧头也没有才报 `unknown-content-size`。`ZSTD_decompress` 自己会返回实际解压字节数，不需要预先确知大小。
+
+**效果**（同一台机器，删干净缓存后）：
+
+| 皮肤 | 修前 | 修后 |
+|---|---|---|
+| Aatrox 266033 | 2,714 ms | **332 ms** |
+| Yone 777065 | — | 354 ms |
+| Akali 84107 | — | 355 ms |
+| Orianna 61040 | — | 350 ms |
+| Diana 103012 | — | 401 ms |
+
+`soundfix: built skin … (banks 202, pair 52, pack 67, verify 7)` —— 四个阶段合计 328 ms，
+已经远低于 US1 的 2,000 ms 目标；剩余时间在 `mkoverlay` 与 overlay 镜像上。
+
+**教训（写进代码注释）**：任何"解不出来就退回慢路径"的分支都必须记录原因，
+否则性能回归会伪装成"慢"，而不是"错"。

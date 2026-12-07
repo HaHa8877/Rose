@@ -21,6 +21,14 @@ sealed class ChampionBankIndex
     readonly Dictionary<string, long> _files =
         new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
 
+    // When the index comes straight from the game's wad, nothing is extracted up front:
+    // _files holds every entry we can name, and a single entry is materialised to
+    // _entryRoot only when something actually needs its bytes. This is what takes the
+    // first build from 11-13 s (unpack 3,087 files) to a few tens of milliseconds.
+    [NonSerialized] RoseCslol.WadArchive _wad;
+    string _entryRoot;
+    readonly object _materialiseLock = new object();
+
     ChampionBankIndex(string champion, string root)
     {
         Champion = champion;
@@ -29,6 +37,7 @@ sealed class ChampionBankIndex
 
     public int Count { get { return _files.Count; } }
     public string IndexPath { get { return Path.Combine(Root, "index.json"); } }
+    public bool IsFromWad { get { return _wad != null; } }
 
     public static string Normalize(string relPath)
     {
@@ -93,7 +102,105 @@ sealed class ChampionBankIndex
 
     public string AbsolutePath(string relPath)
     {
-        return Path.Combine(Root, Normalize(relPath).Replace('/', '\\'));
+        string rel = Normalize(relPath);
+        if (_wad != null) return Materialise(rel);
+        return Path.Combine(Root, rel.Replace('/', '\\'));
+    }
+
+    // Pulls one entry out of the wad the first time it is asked for, and remembers it.
+    // Bytes are returned through a file on disk because that is the shape the rest of
+    // the pipeline already speaks (wad-make takes paths, Sha256File takes paths).
+    string Materialise(string rel)
+    {
+        string target = Path.Combine(_entryRoot, rel.Replace('/', '\\'));
+        if (File.Exists(target)) return target;
+        lock (_materialiseLock) {
+            if (File.Exists(target)) return target;
+            ulong h = RoseCslol.PathHash.Of(rel);
+            RoseCslol.WadEntry ent;
+            if (!_wad.TryGetEntry(h, out ent)) return null;
+            byte[] plain;
+            string err;
+            if (!_wad.TryRead(ent, out plain, out err)) {
+                if (err != null) throw new InvalidOperationException("wad entry " + rel + ": " + err);
+                return null;
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            string tmp = target + ".tmp";
+            File.WriteAllBytes(tmp, plain);
+            if (File.Exists(target)) File.Delete(target);
+            File.Move(tmp, target);
+            return target;
+        }
+    }
+
+    // Builds the index from the wad's own table of contents. Path names come from two
+    // places: the naming rules every champion follows (base + skin01..skin99 for sound
+    // banks, per-skin loadscreens), and the hash table for anything with an irregular
+    // name (mythic "mode_jade_*" banks). Existence is always confirmed against the TOC,
+    // so a guessed name that the wad does not carry costs nothing.
+    public static ChampionBankIndex FromWad(string champion, string wadPath, string entryRoot,
+                                            Func<string, IEnumerable<string>> nameHints)
+    {
+        RoseCslol.WadArchive wad = RoseCslol.WadArchive.Open(wadPath);
+        if (wad == null) return null;
+        var index = new ChampionBankIndex(champion, entryRoot);
+        index._wad = wad;
+        index._entryRoot = entryRoot;
+
+        string low = champion.ToLowerInvariant();
+        foreach (string rel in SoundBankNames(low)) index.Offer(rel);
+        foreach (string rel in LoadscreenNames(low)) index.Offer(rel);
+        index.Offer("assets/characters/" + low + "/skins/base/" + low + ".skl");
+        index.Offer("assets/characters/" + low + "/skins/base/" + low + ".skn");
+        if (nameHints != null) {
+            try { foreach (string rel in nameHints(low)) index.Offer(rel); } catch { }
+        }
+        return index.Count > 0 ? index : null;
+    }
+
+    // Adds rel only when the wad really carries it, so the index never claims a path
+    // that would later fail to materialise.
+    void Offer(string rel)
+    {
+        if (string.IsNullOrEmpty(rel)) return;
+        string norm = Normalize(rel);
+        if (_files.ContainsKey(norm)) return;
+        ulong h = RoseCslol.PathHash.Of(norm);
+        RoseCslol.WadEntry ent;
+        if (!_wad.TryGetEntry(h, out ent)) return;
+        _files[norm] = ent.RawSize;
+    }
+
+    static IEnumerable<string> SoundBankNames(string low)
+    {
+        const string sfx = "assets/sounds/wwise2016/sfx/characters/";
+        yield return sfx + low + "/skins/base/" + low + "_base_sfx_audio.bnk";
+        yield return sfx + low + "/skins/base/" + low + "_base_sfx_events.bnk";
+        for (int n = 1; n <= 99; n++) {
+            string nn = n.ToString("D2");
+            string dir = sfx + low + "/skins/skin" + nn + "/";
+            yield return dir + low + "_skin" + nn + "_sfx_audio.bnk";
+            yield return dir + low + "_skin" + nn + "_sfx_events.bnk";
+        }
+    }
+
+    static IEnumerable<string> LoadscreenNames(string low)
+    {
+        const string root = "assets/characters/";
+        yield return root + low + "/skins/base/" + low + "loadscreen.tex";
+        yield return root + low + "/skins/base/" + low + "loadscreen_le.tex";
+        for (int n = 1; n <= 99; n++) {
+            string nn = n.ToString("D2");
+            string dir = root + low + "/skins/skin" + nn + "/";
+            yield return dir + low + "loadscreen_" + nn + ".tex";
+            yield return dir + low + "loadscreen_" + nn + "_le.tex";
+        }
+    }
+
+    public void Close()
+    {
+        if (_wad != null) { _wad.Close(); _wad = null; }
     }
 
     // index.json lives inside the tree but is filtered by Scan/Load, so a rebuild is

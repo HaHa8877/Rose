@@ -6,6 +6,7 @@ without re-running it. Exit 1 when any probe fails.
 param([string]$Root)
 if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
 $probes = @(
+    'probe-wad-reader.ps1',
     'probe-paths.ps1',
     'probe-loading-name.ps1',
     'probe-overlay-reuse.ps1',

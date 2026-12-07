@@ -104,8 +104,15 @@ foreach ($p in $pairs) {
     Check ("{0} overlay base pair is complete" -f $tag) $okPair ("{0}/{1} media ids" -f $check.refsHit, $check.mediaTotal)
 
     # The base audio slot must hold the skin's bank now, not the game's original one.
-    $index = Get-ChampBank $p.Name
-    $wantSize = Get-BankSize $index $rep.audioSrcRel
+    # The authority for a bank's unpacked size is the game wad's own table, so ask the
+    # reader instead of the old work\game index (that index only exists for the
+    # wad-extract fallback path now).
+    $wantSize = $null
+    $jr = (& $exe --wad-read $p.Name $rep.audioSrcRel 2>$null) | Select-Object -Last 1
+    if ($jr) {
+        $o = $jr | ConvertFrom-Json
+        if ($o.ok) { $wantSize = [int64]$o.raw }
+    }
     $sizeOk = ($null -ne $wantSize) -and ($au[0].Length -eq $wantSize)
     Check ("{0} base audio is the skin bank ({1} B)" -f $tag, $wantSize) $sizeOk ("found {0} B" -f $au[0].Length)
 

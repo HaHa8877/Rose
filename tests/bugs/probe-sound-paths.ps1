@@ -67,8 +67,20 @@ if (Test-Path $sndfix) {
     Check ($null -eq $bad) "no audio entry outside a skins/ slot"
 }
 
-$indexFile = Join-Path $bridge 'work\game\aatrox\index.json'
-Check (Test-Path $indexFile) "champion bank index.json exists (paths are not flattened)"
+# The champion's banks now come straight out of the wad (work\entries\<champ>), with the
+# wad-extract tree (work\game\<champ>\index.json) kept only as the fallback. Either way a
+# bank must keep the path it has inside the wad: a flattened name is what made earlier
+# builds write the wrong slot.
+$entryRoot = Join-Path $bridge 'work\entries\aatrox'
+$legacyRoot = Join-Path $bridge 'work\game\aatrox'
+$nested = @()
+foreach ($root in @($entryRoot, $legacyRoot)) {
+    if (Test-Path $root) {
+        $nested += @(Get-ChildItem $root -Recurse -File -Filter '*_sfx_audio.bnk' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName.Substring($root.Length) -match '\\assets\\sounds\\wwise2016\\' })
+    }
+}
+Check ($nested.Count -ge 1) "champion banks keep their wad path (not flattened)" ("{0} nested bank(s)" -f $nested.Count)
 
 # --- case 2: the disk never disagrees with the verdict -----------------------------
 # 004 used to answer "the skin ships no bank, so leave it alone". That heuristic was

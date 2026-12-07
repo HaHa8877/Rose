@@ -713,9 +713,125 @@ static class Injector
         } catch { return false; }
     }
 
-    static string BuildBaseOverlay(int championId, int skinId, string fantome)
+    // mod-tools echoes the entire game tree back out - the two map wads alone are 3.4 GB -
+    // when a mod wad was packed by a different tool than the one that made the game's wads.
+    // It is not wrong, just blind: it cannot tell which wads the mod really touches, so it
+    // rewrites all of them. Repacking the same entries with wad-make makes it able to tell,
+    // and every entry comes back byte for byte identical (Orianna 61040: 10/10 sha256 match,
+    // mkoverlay 8,787 ms -> 724 ms, 0 MB of maps instead of 3,391 MB).
+    // A mod carrying entries with no path name - a bare 16-hex filename, meaning the path is
+    // absent from hashes.game.txt - cannot survive a repack (research R6), so those wads are
+    // left exactly as shipped and simply pay the slower build.
+    //
+    // Some mods also ship folders for bodies that live inside the champion's own wad without
+    // having a wad of their own: Orianna's ball is assets/characters/oriannaball/, not a
+    // oriannaball.wad.client. mkoverlay maps an entry by reading the first folder after
+    // characters/, finds no such wad, and falls back to rewriting the whole game tree - the two
+    // map wads alone are 3.4 GB, so a 300 ms build becomes a 9 second one (measured: 6,536 ms
+    // with only those six files, 797 ms without them). Those folders are dropped so the mod
+    // builds fast; the game keeps its own copy of that body.
+    static void NormaliseModWad(string modDir, int championId, int skinId)
     {
-        string cached = CacheDir(championId, skinId, "");
+        try {
+            string wadDir = Path.Combine(modDir, "WAD");
+            if (!Directory.Exists(wadDir)) return;
+            string[] wads = Directory.GetFiles(wadDir, "*.wad.client");
+            if (wads.Length != 1) return;
+            string wad = wads[0];
+            string statePath = Path.Combine(Work, "modnorm", skinId + ".state");
+            string key = new FileInfo(wad).Length + ":" + File.GetLastWriteTimeUtc(wad).Ticks;
+            if (File.Exists(statePath)) {
+                string seen = File.ReadAllText(statePath).Trim();
+                if (seen == "norm2:repacked:" + key || seen == "norm2:kept:" + key) return;
+            }
+            Directory.CreateDirectory(Path.Combine(Work, "modnorm"));
+            string root = Path.Combine(Work, "modnorm", skinId.ToString());
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            string stage = Path.Combine(root, "entries");
+            Directory.CreateDirectory(stage);
+            var clock = Stopwatch.StartNew();
+            if (RunTool(WadExtract, "\"" + wad + "\" \"" + stage + "\"", root) != 0) {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+                return;
+            }
+
+            int unnamed = 0;
+            foreach (string f in Directory.GetFiles(stage, "*", SearchOption.AllDirectories)) {
+                string name = Path.GetFileName(f);
+                int dot = name.LastIndexOf('.');
+                if (dot != 16) continue;
+                bool hex = true;
+                for (int i = 0; i < 16; i++) {
+                    char c = name[i];
+                    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) { hex = false; break; }
+                }
+                if (hex) unnamed++;
+            }
+            if (unnamed > 0) {
+                Directory.Delete(root, true);
+                File.WriteAllText(statePath, "norm2:kept:" + key);
+                Log("mod wad kept as shipped: {0} entr{1} carry no path name and a repack would lose {2}",
+                    unnamed, unnamed == 1 ? "y" : "ies", unnamed == 1 ? "it" : "them");
+                return;
+            }
+
+            string packed = Path.Combine(Work, "modnorm", skinId + ".wad.client");
+            if (File.Exists(packed)) File.Delete(packed);
+
+            // Anything under characters/<role>/ for a role that is neither this champion nor a
+            // name mkoverlay can resolve to a game wad makes the tool rewrite the entire game.
+            // Only touch it when the champion's own folder is present, so a wrong champion name
+            // can never empty the whole mod.
+            int dropped = 0;
+            var droppedRoles = new List<string>();
+            string own = ChampionName(championId);
+            if (!string.IsNullOrEmpty(own)) {
+                own = own.ToLowerInvariant();
+                var roles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string f in Directory.GetFiles(stage, "*", SearchOption.AllDirectories)) {
+                    string rel = f.Substring(stage.Length).TrimStart('\\').Replace('\\', '/');
+                    int at = rel.IndexOf("/characters/", StringComparison.OrdinalIgnoreCase);
+                    if (at < 0) continue;
+                    int from = at + 12;
+                    int to = rel.IndexOf('/', from);
+                    if (to > from) roles.Add(rel.Substring(from, to - from));
+                }
+                if (roles.Contains(own)) {
+                    foreach (string role in roles) {
+                        if (string.Equals(role, own, StringComparison.OrdinalIgnoreCase)) continue;
+                        foreach (string kind in new[] { "assets", "data" }) {
+                            string dir = Path.Combine(stage, kind, "characters", role);
+                            if (!Directory.Exists(dir)) continue;
+                            Directory.Delete(dir, true);
+                            dropped++;
+                            droppedRoles.Add(role);
+                        }
+                    }
+                } else if (roles.Count > 0) {
+                    Log("mod wad kept whole: none of its character folders is {0} ({1})", own, string.Join(", ", roles));
+                }
+            }
+
+            if (RunTool(WadMake, "\"" + stage + "\" \"" + packed + "\"", root) != 0 || !File.Exists(packed)) {
+                Directory.Delete(root, true);
+                return;
+            }
+            Directory.Delete(root, true);
+            File.Copy(packed, wad, true);
+            File.Delete(packed);
+            File.WriteAllText(statePath, "norm2:repacked:" + new FileInfo(wad).Length + ":" + File.GetLastWriteTimeUtc(wad).Ticks);
+            if (dropped > 0) {
+                Log("mod wad dropped {0} bod{1} mod-tools cannot map to a game wad ({2}): the game keeps its own copy, and the build no longer rewrites every map",
+                    dropped, dropped == 1 ? "y" : "ies", string.Join(", ", droppedRoles.ToArray()));
+            }
+            Log("mod wad repacked in {0} ms: mod-tools can now tell which wads this mod touches", clock.ElapsedMilliseconds);
+        } catch (Exception ex) {
+            Log("mod wad repack skipped: {0}", ex.GetType().Name + ": " + ex.Message);
+        }
+    }
+
+    static string BuildBaseOverlay(int championId, int skinId, string fantome)
+    {        string cached = CacheDir(championId, skinId, "");
         string marker = Path.Combine(cached, ".ok");
         // A patch replaces DATA/FINAL/Champions/<champ>.wad.client, and every cached
         // overlay was built from the previous one; its banks no longer match what the game
@@ -787,6 +903,7 @@ static class Injector
                 // The audio wad is cached per (champion, skin) and keyed on the mod wad
                 // length, so this is cheap, and it also repairs mods extracted by an older
                 // build whose sound fix wrote banks to the wrong path.
+                NormaliseModWad(modDir, championId, skinId);
                 SoundPair sound;
                 string soundState = ApplySoundFix(modDir, championId, skinId, out sound);
 
@@ -1028,11 +1145,63 @@ static class Injector
         } catch { return null; }
     }
 
-    // Extracts the champion's game wad once and keeps the *tree* it produces: the game
-    // looks a bank up by hashing its lower-case relative path, so flattening the result
-    // (dropping assets/sounds/.../skins/skinNN/) makes the bank unreachable no matter
-    // what we do with it afterwards. Returns an index of real relative paths.
+    // The champion's bank index. Reading the wad's own table of contents is what makes a
+    // first build cheap: it names every entry we care about in a few milliseconds, and an
+    // entry is decoded only when something needs its bytes. The old path - run wad-extract
+    // over the whole wad and keep 3,087 files on disk - stays as the fallback for the day
+    // libzstd.dll cannot be loaded.
     static ChampionBankIndex EnsureChampionBanks(string champ)
+    {
+        string game = FindGameDir();
+        string gwad = Path.Combine(game ?? "", "DATA", "FINAL", "Champions", champ + ".wad.client");
+        if (!File.Exists(gwad)) { Log("soundfix: no game wad {0}", gwad); return null; }
+
+        lock (BankLock) {
+            if (RoseCslol.Zstd.Available) {
+                string entryRoot = Path.Combine(Work, "entries", champ.ToLowerInvariant());
+                var fromWad = ChampionBankIndex.FromWad(champ, gwad, entryRoot, HintNames);
+                if (fromWad != null) {
+                    Log("soundfix: {0} entries read from {1} without unpacking it ({2} audio banks)",
+                        fromWad.Count, Path.GetFileName(gwad), fromWad.CountBySuffix("_sfx_audio.bnk"));
+                    return fromWad;
+                }
+                Log("soundfix: {0} names nothing we know, falling back to a full extraction",
+                    Path.GetFileName(gwad));
+            } else {
+                Log("soundfix: zstd unavailable ({0}), falling back to a full extraction",
+                    RoseCslol.Zstd.UnavailableReason);
+            }
+            return ExtractChampionBanks(champ, gwad);
+        }
+    }
+
+    // Paths from the hash table that the naming rules cannot predict: mythic skins ship
+    // "mode_jade_<champ>_skin301_sfx_audio.bnk", which enumerating 1..99 never finds.
+    static IEnumerable<string> HintNames(string low)
+    {
+        var idx = Hashes;
+        if (idx == null) return new string[0];
+        return idx.FindForChampion(low, "_sfx_audio.bnk", "_sfx_events.bnk");
+    }
+
+    static RoseCslol.HashIndex Hashes
+    {
+        get {
+            if (_hashes != null) return _hashes;
+            lock (BankLock) {
+                if (_hashes == null) {
+                    try {
+                        _hashes = RoseCslol.HashIndex.Open(Path.Combine(ToolsDir, "hashes.game.txt"),
+                                                           Path.Combine(Work, "hashes.idx"));
+                    } catch (Exception ex) { Log("soundfix: no hash table ({0})", ex.Message); }
+                }
+            }
+            return _hashes;
+        }
+    }
+    static RoseCslol.HashIndex _hashes;
+
+    static ChampionBankIndex ExtractChampionBanks(string champ, string gwad)
     {
         string bankCache = Path.Combine(Work, "game", champ.ToLowerInvariant());
         string marker = Path.Combine(bankCache, ".done");
@@ -1048,33 +1217,24 @@ static class Injector
                 return cached;
             }
         }
-        lock (BankLock) {
-            if (File.Exists(marker)) {
-                var cached = ChampionBankIndex.Load(champ, bankCache);
-                if (cached != null) return cached;
-            }
-            if (Directory.Exists(bankCache)) Directory.Delete(bankCache, true);
-            string tmp = Path.Combine(Work, "game-tmp", champ);
-            if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-            Directory.CreateDirectory(tmp);
-            string game = FindGameDir();
-            string gwad = Path.Combine(game ?? "", "DATA", "FINAL", "Champions", champ + ".wad.client");
-            if (!File.Exists(gwad)) { Log("soundfix: no game wad {0}", gwad); return null; }
-            if (!File.Exists(WadExtract)) { Log("soundfix skipped: missing tool {0}", WadExtract); return null; }
-            Log("soundfix: extracting {0}", Path.GetFileName(gwad));
-            if (RunTool(WadExtract, "\"" + gwad + "\" \"" + tmp + "\"", ToolsDir) != 0) return null;
+        if (Directory.Exists(bankCache)) Directory.Delete(bankCache, true);
+        string tmp = Path.Combine(Work, "game-tmp", champ);
+        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+        Directory.CreateDirectory(tmp);
+        if (!File.Exists(WadExtract)) { Log("soundfix skipped: missing tool {0}", WadExtract); return null; }
+        Log("soundfix: extracting {0}", Path.GetFileName(gwad));
+        if (RunTool(WadExtract, "\"" + gwad + "\" \"" + tmp + "\"", ToolsDir) != 0) return null;
 
-            // Move the extraction as-is: same relative layout the game uses.
-            Directory.CreateDirectory(Path.GetDirectoryName(bankCache));
-            Directory.Move(tmp, bankCache);
-            var index = ChampionBankIndex.Scan(champ, bankCache);
-            int banks = index.CountBySuffix("_sfx_audio.bnk");
-            Log("soundfix: kept {0} sound banks for {1} ({2} files, paths preserved)", banks, champ, index.Count);
-            index.Save();
-            PruneNonBanks(champ, bankCache, index);
-            File.WriteAllText(marker, BankCacheVersion);
-            return banks > 0 ? index : null;
-        }
+        // Move the extraction as-is: same relative layout the game uses.
+        Directory.CreateDirectory(Path.GetDirectoryName(bankCache));
+        Directory.Move(tmp, bankCache);
+        var index = ChampionBankIndex.Scan(champ, bankCache);
+        int banks = index.CountBySuffix("_sfx_audio.bnk");
+        Log("soundfix: kept {0} sound banks for {1} ({2} files, paths preserved)", banks, champ, index.Count);
+        index.Save();
+        PruneNonBanks(champ, bankCache, index);
+        File.WriteAllText(marker, BankCacheVersion);
+        return banks > 0 ? index : null;
     }
 
     static readonly object BankLock = new object();
@@ -1179,10 +1339,13 @@ static class Injector
                 } catch { }
             }
 
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             var index = EnsureChampionBanks(champ);
+            long msBanks = clock.ElapsedMilliseconds;
             if (index == null) { pair.Reason = "NoGameBanks"; LogSoundOnce(skinId, "soundfix: no game banks for {0}", low); return pair.State; }
 
             EvaluatePair(champ, championId, skinId, champWad, index, pair);
+            long msPair = clock.ElapsedMilliseconds;
             string baseAudioRel = pair.AudioRel;
             if (pair.State == "same") {
                 DropSoundMod(skinId);
@@ -1234,6 +1397,7 @@ static class Injector
             string tmpWad = Path.Combine(Work, "sndbuild_" + skinId + ".wad.client");
             if (File.Exists(tmpWad)) File.Delete(tmpWad);
             int mk = RunTool(WadMake, "\"" + stage + "\" \"" + tmpWad + "\"", stage);
+            long msPack = clock.ElapsedMilliseconds;
             Directory.Delete(stage, true);
             if (mk != 0 || !File.Exists(tmpWad)) {
                 if (File.Exists(tmpWad)) File.Delete(tmpWad);
@@ -1246,16 +1410,10 @@ static class Injector
 
             // Re-read the product instead of trusting the staging folder: this is the pair
             // the game will actually see, with the events bank the overlay will have.
-            string verify = Path.Combine(Work, "verify_" + skinId);
-            if (Directory.Exists(verify)) { try { Directory.Delete(verify, true); } catch { } }
-            SoundPair check = null;
-            if (RunTool(WadExtract, "\"" + tmpWad + "\" \"" + verify + "\"", ToolsDir) == 0) {
-                string vAudio = Path.Combine(verify, baseAudioRel.Replace('/', '\\'));
-                string vEvents = pair.Source == "mod" ? pair.EventsAbs
-                    : Path.Combine(verify, baseEventsUsed.Replace('/', '\\'));
-                check = SoundPairing.ClassifyFiles(vEvents, vAudio, pair.Source);
-            }
-            if (Directory.Exists(verify)) { try { Directory.Delete(verify, true); } catch { } }
+            string verifyEventsRel = pair.Source == "mod" ? pair.EventsRel : baseEventsUsed;
+            string verifyEventsAbs = pair.Source == "mod" ? pair.EventsAbs : null;
+            SoundPair check = VerifyPackedPair(tmpWad, baseAudioRel, verifyEventsAbs, verifyEventsRel, pair.Source);
+            long msVerify = clock.ElapsedMilliseconds;
             if (check == null || check.State != "ok") {
                 if (File.Exists(tmpWad)) File.Delete(tmpWad);
                 DropSoundMod(skinId);
@@ -1268,6 +1426,12 @@ static class Injector
             WriteSoundMod(champ, skinId, tmpWad);
             File.Copy(tmpWad, cachedWad, true);
             try { File.Delete(tmpWad); } catch { }
+
+            // Stage timings, so a slow first build names its own bottleneck instead of
+            // being guessed at (spec 005 FR-004, contracts C5).
+            LogSoundOnce(skinId, "soundfix: built skin {0} in {1} ms (banks {2}, pair {3}, pack {4}, verify {5})",
+                num, clock.ElapsedMilliseconds, msBanks, msPair - msBanks,
+                msPack - msPair, msVerify - msPack);
 
             File.WriteAllText(metaPath, "{\"schema\":" + SoundMarker.Schema
                 + ",\"eval\":" + SoundMarker.Eval
@@ -1319,18 +1483,35 @@ static class Injector
             string dir0 = audioOrder[0].Contains("/") ? audioOrder[0].Substring(0, audioOrder[0].LastIndexOf('/')) : "";
             baseAudioRel = ChampionBankIndex.Normalize((dir0.Length > 0 ? dir0 + "/" : "") + low + "_base_sfx_audio.bnk");
         }
+        // The base slot is where the audio has to land, so a skin whose base bank cannot
+        // even be produced has nothing to pair with.
         string baseAbs = index.AbsolutePath(baseAudioRel);
+        if (baseAbs == null) {
+            pair.State = "untouched";
+            pair.Reason = "NoTargetAudio";
+            return pair;
+        }
         string shaBase = WwiseBank.Sha256File(baseAbs);
 
         // Events candidates, in the order the paired pair is most likely to be found:
         // the skin mod's own rewritten bank first (that is what research R1 measured),
         // then the game's bank for that number (a pure recolour mod ships none).
         var events = new List<string[]>();
-        string modScan = champWad == null ? null : EnsureModScan(skinId, champWad);
-        string modEventsRel = modScan == null ? null : FirstSuffix(modScan, "_sfx_events.bnk");
+        string modEventsRel = champWad == null ? null : FindModEvents(champWad, index);
         if (modEventsRel != null) {
-            string abs = Path.Combine(modScan, modEventsRel.Replace('/', '\\'));
-            if (File.Exists(abs)) events.Add(new[] { abs, ChampionBankIndex.Normalize(modEventsRel), "mod" });
+            string abs = MaterialiseModEntry(skinId, champWad, modEventsRel);
+            if (abs != null) events.Add(new[] { abs, ChampionBankIndex.Normalize(modEventsRel), "mod" });
+        }
+        if (events.Count == 0 && champWad != null) {
+            // A mod may ship a bank whose name no rule predicts; only a full enumeration
+            // of the mod wad can find it, and wad-extract is the only thing that lists
+            // entries by name. This is the slow path, and it is now rare.
+            string modScan = EnsureModScan(skinId, champWad);
+            string rel = modScan == null ? null : FirstSuffix(modScan, "_sfx_events.bnk");
+            if (rel != null) {
+                string abs = Path.Combine(modScan, rel.Replace('/', '\\'));
+                if (File.Exists(abs)) events.Add(new[] { abs, ChampionBankIndex.Normalize(rel), "mod" });
+            }
         }
         string skinEventsRel = index.FindBySuffix("_skin" + num.ToString("D2") + "_sfx_events.bnk");
         if (skinEventsRel != null) events.Add(new[] { index.AbsolutePath(skinEventsRel), skinEventsRel, "game-skin" });
@@ -1338,10 +1519,11 @@ static class Injector
         SoundPair best = null;
         foreach (string[] ev in events) {
             foreach (string audioRel in audioOrder) {
-                SoundPair cand = SoundPairing.ClassifyFiles(ev[0], index.AbsolutePath(audioRel), ev[2]);
+                string absAudio = index.AbsolutePath(audioRel);
+                SoundPair cand = SoundPairing.ClassifyFiles(ev[0], absAudio, ev[2]);
                 cand.EventsRel = ev[1];
                 cand.EventsAbs = ev[0];
-                if (best == null || cand.RefsHit > best.RefsHit) { best = cand; best.AudioRel = audioRel; best.AudioAbs = index.AbsolutePath(audioRel); }
+                if (best == null || cand.RefsHit > best.RefsHit) { best = cand; best.AudioRel = audioRel; best.AudioAbs = absAudio; }
                 if (cand.State != "ok") continue;
                 return Accept(pair, cand, audioRel, baseAudioRel, baseAbs, shaBase);
             }
@@ -1480,6 +1662,81 @@ static class Injector
     }
 
     // Reads the mod's own wad once, read-only, and keeps the tree: the events bank is half
+    // Names of the events banks inside a mod wad, without running wad-extract: the wad's
+    // table of contents only stores hashes, so every path the champion could possibly use
+    // is hashed and looked up. wad-extract costs ~2.3 s per call here because it loads the
+    // 233 MB path table before doing anything at all, and a build called it twice.
+    static string FindModEvents(string champWad, ChampionBankIndex index)
+    {
+        var t = System.Diagnostics.Stopwatch.StartNew();
+        RoseCslol.WadArchive wad = RoseCslol.WadArchive.Open(champWad);
+        if (wad == null) { Log("mod events: {0} is not a readable wad", Path.GetFileName(champWad)); return null; }
+        try {
+            int tried = 0;
+            foreach (string rel in index.Paths()) {
+                if (!rel.EndsWith("_sfx_events.bnk", StringComparison.OrdinalIgnoreCase)) continue;
+                tried++;
+                if (wad.Contains(RoseCslol.PathHash.Of(rel))) {
+                    Log("mod events: {0} carries {1} (checked {2} in {3} ms, toc {4} entries)",
+                        Path.GetFileName(champWad), rel, tried, t.ElapsedMilliseconds, wad.Count);
+                    return rel;
+                }
+            }
+            Log("mod events: none of {0} candidate name(s) is in {1} ({2} ms)",
+                tried, Path.GetFileName(champWad), t.ElapsedMilliseconds);
+            return null;
+        } finally { wad.Close(); }
+    }
+
+    static string MaterialiseModEntry(int skinId, string champWad, string rel)
+    {
+        string root = Path.Combine(Work, "modscan", skinId.ToString());
+        string target = Path.Combine(root, rel.Replace('/', '\\'));
+        if (File.Exists(target)) return target;
+        var t = System.Diagnostics.Stopwatch.StartNew();
+        RoseCslol.WadArchive wad = RoseCslol.WadArchive.Open(champWad);
+        long tOpen = t.ElapsedMilliseconds;
+        if (wad == null) { Log("mod entry: cannot open {0}", champWad); return null; }
+        try {
+            byte[] plain; string err;
+            if (!wad.TryRead(RoseCslol.PathHash.Of(rel), out plain, out err)) {
+                Log("mod entry: read {0} failed: {1}", rel, err);
+                return null;
+            }
+            long tRead = t.ElapsedMilliseconds;
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            string tmp = target + ".tmp";
+            File.WriteAllBytes(tmp, plain);
+            if (File.Exists(target)) File.Delete(target);
+            File.Move(tmp, target);
+            Log("mod entry: open {0} ms, read {1} ms, write {2} ms", tOpen, tRead - tOpen, t.ElapsedMilliseconds - tRead);
+            return target;
+        } catch (Exception ex) {
+            Log("mod entry: {0} threw {1}", rel, ex.GetType().Name + ": " + ex.Message);
+            return null;
+        }
+        finally { wad.Close(); }
+    }
+
+    // Verifies the packed pair by reading the wad we just produced, instead of handing it
+    // back to wad-extract: the question is "do these two banks still address each other",
+    // and both banks decode in a few milliseconds straight out of the wad.
+    static SoundPair VerifyPackedPair(string wadPath, string baseAudioRel,
+                                      string eventsAbs, string eventsRelInWad, string source)
+    {
+        RoseCslol.WadArchive wad = RoseCslol.WadArchive.Open(wadPath);
+        if (wad == null) return null;
+        try {
+            byte[] audio; string err;
+            if (!wad.TryRead(RoseCslol.PathHash.Of(baseAudioRel), out audio, out err)) return null;
+            byte[] events;
+            if (eventsAbs != null && File.Exists(eventsAbs)) events = File.ReadAllBytes(eventsAbs);
+            else if (!wad.TryRead(RoseCslol.PathHash.Of(eventsRelInWad), out events, out err)) return null;
+            return RoseCslol.SoundPairing.Classify(events, audio, source);
+        } catch { return null; }
+        finally { wad.Close(); }
+    }
+
     // of the pair and the mod wad is never rewritten (research R6).
     static string EnsureModScan(int skinId, string champWad)
     {
@@ -1954,6 +2211,50 @@ static class Injector
         return 0;
     }
 
+    // ---- wad CLI helpers ----------------------------------------------------
+
+    /// <summary>
+    /// --wad-info / --wad-read 的参数解析：既接受绝对 wad 路径，也接受
+    /// "Aatrox" 这种英雄名（拼到游戏 DATA/FINAL/Champions 下），
+    /// 还接受 "Aatrox.zh_CN" 这种语言 wad 简写。
+    /// </summary>
+    static string ResolveWadArg(string arg)
+    {
+        if (string.IsNullOrEmpty(arg)) return null;
+        if (File.Exists(arg)) return Path.GetFullPath(arg);
+
+        string game = FindGameDir();
+        if (string.IsNullOrEmpty(game)) return null;
+
+        string name = arg.Trim();
+        if (!name.EndsWith(".wad.client", StringComparison.OrdinalIgnoreCase)) name += ".wad.client";
+        string cand = Path.Combine(game, "DATA", "FINAL", "Champions", name);
+        if (File.Exists(cand)) return cand;
+        return cand;
+    }
+
+    static string JsonEsc(string s)
+    {
+        if (s == null) return "";
+        var sb = new StringBuilder(s.Length + 8);
+        foreach (char ch in s)
+        {
+            switch (ch)
+            {
+                case '"': sb.Append("\\\""); break;
+                case '\\': sb.Append("\\\\"); break;
+                case '\n': sb.Append("\\n"); break;
+                case '\r': sb.Append("\\r"); break;
+                case '\t': sb.Append("\\t"); break;
+                default:
+                    if (ch < ' ') sb.Append("\\u").Append(((int)ch).ToString("x4"));
+                    else sb.Append(ch);
+                    break;
+            }
+        }
+        return sb.ToString();
+    }
+
     // ---- entry --------------------------------------------------------------
 
     static int Main(string[] args)
@@ -1988,6 +2289,86 @@ static class Injector
             return 0;
         }
         
+        if (args.Length > 0 && args[0] == "--wad-info") {
+            // --wad-info <wad 路径 或 英雄名>
+            if (args.Length < 2) { Console.Out.WriteLine("usage: --wad-info <wad|champion>"); return 3; }
+            string p = ResolveWadArg(args[1]);
+            if (p == null || !File.Exists(p)) { Console.Out.WriteLine("{\"error\":\"wad not found\"}"); return 3; }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var w = RoseCslol.WadArchive.Open(p);
+            sw.Stop();
+            if (w == null) { Console.Out.WriteLine("{\"error\":\"cannot parse wad\"}"); return 3; }
+            Console.Out.WriteLine("{\"file\":\"" + JsonEsc(Path.GetFileName(p)) + "\""
+                + ",\"size\":" + w.FileSize
+                + ",\"entries\":" + w.Count
+                + ",\"tocStart\":" + w.TocStart
+                + ",\"tocEnd\":" + w.TocEnd
+                + ",\"openMs\":" + sw.Elapsed.TotalMilliseconds.ToString("F2")
+                + ",\"zstd\":\"" + (RoseCslol.Zstd.Available ? "ok" : RoseCslol.Zstd.UnavailableReason) + "\"}");
+            w.Close();
+            return 0;
+        }
+
+        if (args.Length > 0 && args[0] == "--wad-read") {
+            // --wad-read <wad 路径 或 英雄名> <相对路径>
+            if (args.Length < 3) { Console.Out.WriteLine("usage: --wad-read <wad|champion> <relative path>"); return 3; }
+            string p = ResolveWadArg(args[1]);
+            if (p == null || !File.Exists(p)) { Console.Out.WriteLine("{\"error\":\"wad not found\"}"); return 3; }
+            string rel = args[2].Replace('\\', '/').TrimStart('/');
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var w = RoseCslol.WadArchive.Open(p);
+            if (w == null) { Console.Out.WriteLine("{\"error\":\"cannot parse wad\"}"); return 3; }
+
+            // 先自己算 hash：XXH64 对已知路径立刻给出结果，不需要那份 233 MB 的
+            // 路径表，也能拿到表里没有的条目（所有加载画面 _le 边框贴图就不在表里）。
+            // 算出来的 hash 不在 TOC 里时才回退查表——Wwise 音频资源的真实路径大小写
+            // 与全小写不一致，那种情况只有表能给出正确 hash。
+            ulong h = RoseCslol.PathHash.Of(rel);
+            string how = "computed";
+            RoseCslol.WadEntry ent;
+            bool have = w.TryGetEntry(h, out ent);
+            if (!have)
+            {
+                how = "table";
+                if (!have)
+                {
+                    var idx = RoseCslol.HashIndex.Open(Path.Combine(ToolsDir, "hashes.game.txt"),
+                                                       Path.Combine(Work, "hashes.idx"));
+                    have = idx.TryGet(rel, out h);
+                    if (!have) have = idx.TryScanAll(rel, out h);
+                    if (have) have = w.TryGetEntry(h, out ent);
+                }
+            }
+            if (!have) {
+                Console.Out.WriteLine("{\"error\":\"entry not found\",\"path\":\"" + JsonEsc(rel)
+                    + "\",\"hash\":\"" + h.ToString("x16") + "\"}");
+                w.Close();
+                return 3;
+            }
+
+            byte[] plain; string err;
+            bool ok = w.TryRead(ent, out plain, out err);
+            sw.Stop();
+            string sha = "";
+            if (ok) {
+                using (var sha256 = System.Security.Cryptography.SHA256.Create())
+                    sha = BitConverter.ToString(sha256.ComputeHash(plain)).Replace("-", "").ToLowerInvariant();
+            }
+            Console.Out.WriteLine("{\"path\":\"" + JsonEsc(rel) + "\""
+                + ",\"ok\":" + (ok ? "true" : "false")
+                + ",\"via\":\"" + how + "\""
+                + ",\"bytes\":" + (ok ? plain.Length : 0)
+                + ",\"stored\":" + ent.StoredSize
+                + ",\"raw\":" + ent.RawSize
+                + ",\"decodeMs\":" + sw.Elapsed.TotalMilliseconds.ToString("F2")
+                + ",\"sha256\":\"" + sha + "\""
+                + (ok ? "" : ",\"error\":\"" + JsonEsc(err) + "\"")
+                + (ok && plain.Length >= 4 ? ",\"head\":\"" + BitConverter.ToString(plain, 0, 4).Replace("-", "").ToLowerInvariant() + "\"" : "")
+                + "}");
+            w.Close();
+            return ok ? 0 : 4;
+        }
+
         if (args.Length > 0 && args[0] == "--probe") {
             var prof = Profile();
             // UTF-8 regardless of the console code page: the game path is Chinese on
