@@ -29,6 +29,11 @@ namespace RoseCslol
         /// <summary>0 = stored verbatim, 3 = zstd. Anything else means the field
         /// was garbage and the value here was derived from the sizes.</summary>
         public uint Type;
+        /// <summary>The type field exactly as the source wad spells it. The game
+        /// rejects a wad whose header no longer matches what it wrote, so anything
+        /// that copies entries has to carry this value through untouched, garbage
+        /// and all.</summary>
+        public uint RawType;
         /// <summary>Per entry checksum the writer copies through untouched; we
         /// never recompute it.</summary>
         public ulong Check;
@@ -200,6 +205,7 @@ namespace RoseCslol
                 // type 字段在游戏 bank 里可能是垃圾值，只在明显合法时采用；
                 // 真正判断压缩与否由 DecodeStored 看 zstd 帧头决定。
                 uint t = ReadU32(_head, p + 20);
+                e.RawType = t;
                 e.Type = t <= 3 ? t : (stored == raw ? 0u : 3u);
                 e.Check = ReadU64(_head, p + 24);
                 list.Add(e);
@@ -370,6 +376,12 @@ namespace RoseCslol
             public uint Raw;
             public uint Type;
             public ulong Check;
+            /// <summary>Where this payload came from: source wad plus its offset and
+            /// stored size. Twice in a row the same value means one block of bytes is
+            /// shared by several hashes, and the writer must store it once. The game
+            /// ships 973 such shares in LeeSin.wad.client; expanding them inflates the
+            /// file by 58 MB and makes the wad "Inconsistent" on mount.</summary>
+            public string SrcKey;
         }
 
         private readonly List<Item> _items = new List<Item>();
@@ -423,8 +435,9 @@ namespace RoseCslol
             it.Hash = e.Hash;
             it.Stored = stored;
             it.Raw = e.RawSize;
-            it.Type = e.Type;
+            it.Type = e.RawType;
             it.Check = e.Check;
+            it.SrcKey = SrcKeyOf(src, e);
             _pos[e.Hash] = _items.Count;
             _items.Add(it);
             return true;
@@ -442,8 +455,9 @@ namespace RoseCslol
             it.Hash = e.Hash;
             it.Stored = stored;
             it.Raw = e.RawSize;
-            it.Type = e.Type;
+            it.Type = e.RawType;
             it.Check = e.Check;
+            it.SrcKey = SrcKeyOf(src, e);
             int idx;
             if (_pos.TryGetValue(e.Hash, out idx))
             {
@@ -466,6 +480,29 @@ namespace RoseCslol
             // value makes it read past the table and land on a payload byte that happens to
             // look like an entry ("loc.offset = 0x1", "loc.size = 0x41440027").
             WriteU32(_header, 268, (uint)_items.Count);
+
+            // Assign payload offsets first: one block of source bytes may back several
+            // hashes, and those hashes have to keep pointing at the same offset. Writing
+            // a copy per hash is what makes a wad larger than the one the game ships and
+            // what the game calls "Inconsistent".
+            uint[] offs = new uint[_items.Count];
+            var placed = new Dictionary<string, uint>(StringComparer.Ordinal);
+            var writeOrder = new List<int>();
+            uint off = dataStart;
+            for (int i = 0; i < _items.Count; i++)
+            {
+                Item it = _items[i];
+                uint at;
+                if (it.SrcKey != null && placed.TryGetValue(it.SrcKey, out at))
+                {
+                    offs[i] = at;
+                    continue;
+                }
+                offs[i] = off;
+                if (it.SrcKey != null) placed[it.SrcKey] = off;
+                writeOrder.Add(i);
+                off += (uint)it.Stored.Length;
+            }
             string dir = System.IO.Path.GetDirectoryName(dstPath);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
@@ -473,22 +510,34 @@ namespace RoseCslol
             {
                 fs.Write(_header, 0, _header.Length);
                 byte[] toc = new byte[tocLen];
-                uint off = dataStart;
                 for (int i = 0; i < _items.Count; i++)
                 {
                     Item it = _items[i];
                     int p = i * 32;
                     WriteU64(toc, p, it.Hash);
-                    WriteU32(toc, p + 8, off);
+                    WriteU32(toc, p + 8, offs[i]);
                     WriteU32(toc, p + 12, (uint)it.Stored.Length);
                     WriteU32(toc, p + 16, it.Raw);
                     WriteU32(toc, p + 20, it.Type);
                     WriteU64(toc, p + 24, it.Check);
-                    off += (uint)it.Stored.Length;
                 }
                 fs.Write(toc, 0, toc.Length);
-                for (int i = 0; i < _items.Count; i++) fs.Write(_items[i].Stored, 0, _items[i].Stored.Length);
+                for (int k = 0; k < writeOrder.Count; k++)
+                {
+                    Item it = _items[writeOrder[k]];
+                    fs.Write(it.Stored, 0, it.Stored.Length);
+                }
             }
+        }
+
+        /// <summary>Identifies the exact block of source bytes an entry came from, so
+        /// hashes that share a payload are written once.</summary>
+        private static string SrcKeyOf(WadArchive src, WadEntry e)
+        {
+            string id = src == null ? null : src.Path;
+            if (string.IsNullOrEmpty(id)) id = "#" + (src == null ? 0 : src.GetHashCode());
+            return id + "|" + e.Offset.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + "|" + e.StoredSize.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         private static void WriteU32(byte[] b, int o, uint v)

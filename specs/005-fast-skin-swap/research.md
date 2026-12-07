@@ -288,3 +288,41 @@ Aatrox 3,088 = 3,087 + 1），`wad-extract` 能完整解出 **5,067 个文件 / 
 
 **教训**：当一个外部工具的成本由一个无法从输入推断的条件决定时，最便宜的路是**不再调用它**，
 而不是继续猜它的内部判据。
+
+## R20 写回去的 wad 让游戏报 "Installation is corrupt"
+
+**症状**：自研合并上线后，第一次真实对局游戏直接退出，r3dlog 末尾：
+
+```
+000003.131| ERROR| ALE-18967994 FATAL ERROR - Installation is corrupt. WadFile mount failed.
+ - WadFile: DATA/FINAL/Champions/LeeSin.wad.client
+ - Problem: Inconsistent
+```
+
+同时游戏写了一个 `SOFT_REPAIR` 文件，下次启动会尝试修复安装。
+
+**两处偏离**（都是"读得下去、写不回去"的字段）：
+
+| 字段 | 游戏原版 | 我的第一版 | 说明 |
+|---|---|---|---|
+| TOC +20（type） | `455278644`、`375849012`、`429981732` 等垃圾值 | 一律写成 `3` | 解析时为了判断压缩与否把非 0–3 的值规范化成了 3；写回时照抄了这个规范化结果 |
+| 共享 payload | 973 个 offset 被多条 hash 共用（2,356 处部分重叠） | 0 个，每条各存一份 | `Entries` 去重只按 hash，同一个数据块被搬了 N 次 |
+
+证据：同一份 `sndfix_64072` 用 `mod-tools` 合并出来是 **122.5 MB / 5,066 条 / 973 个共享 offset**，
+我的第一版是 **190.6 MB / 5,067 条 / 0 个共享 offset**。差的 58 MB 全是重复存储。
+`mod-tools` 的产物游戏能加载，我的不能——差别正是这两处。
+
+**修法**：
+
+1. `WadEntry` 加 `RawType`，`TryParseToc` 里 `e.RawType = ReadU32(_head, p + 20)`，
+   写 TOC 时用 `RawType`；`Type` 只留给解码判断，不再落盘；
+2. `WadBuilder.Item` 加 `SrcKey`（`源 wad 路径 | offset | stored size`），
+   `Write` 先给每个 `SrcKey` 分配一次偏移，后续同 key 的条目复用该偏移，数据只写一遍。
+
+**结果**：`live\...\leesin.wad.client` 变成 **130,046,790 B / 5,067 条 / 970 个共享 offset**，
+比游戏原版（132,908,021 B）还小 2.8 MB；逐条比对 TOC：除 mod 覆盖的 5 条与新增的 1 条，
+`type`/`stored`/`raw`/`check` 与游戏完全一致。
+
+**教训**：解析器的宽容度不等于写入器的宽容度。为了"看得懂"而对字段做的任何规范化，
+都不能回流到输出；而容器里任何"看起来是冗余"的结构（共享 payload、重复条目）
+都可能是校验的一部分，写回时必须原样保留。
