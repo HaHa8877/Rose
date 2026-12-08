@@ -457,9 +457,11 @@ def _uses_string_overrides(game_dir: Path) -> Optional[bool]:
         return False
     if locale == "en_us":
         return True
-    # Another language's client reads its own table, and the mod can carry that
-    # one (see _table_path), so the ambiguity LTK Manager had does not apply here.
-    return False if (_LOCALE_HINT or _CSLOL_MODE) else None
+    # Another language's client reads its own table, and the mod can carry that one (see _table_path), so the
+    # ambiguity LTK Manager had does not apply here. This used to return None - "neither reaches the game" -
+    # whenever an en_US wad was installed next to a zh_CN client, which is the normal WeGame install: the
+    # feature then never ran on this machine, and the loading screen kept the champion's name.
+    return False
 
 
 def _carried_wad(mod: ModFiles, alias: str) -> Optional[bytes]:
