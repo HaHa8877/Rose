@@ -342,3 +342,58 @@ Re-checked against `spec.md` (FR-001..019, SC-001..008) after Phase 7 shipped. T
 | SC-006 | verified | `--footprint` 684 MB rebuildable, 400 MB overlay budget |
 | SC-007 | verified | `probe-package` uninstall assertions |
 | SC-008 | partial | T053 |
+
+## Phase 9: Convergence (third pass, 2026-12-08 22:40)
+
+Re-read `spec.md` FR-001..019 / SC-001..008 against the code after Phase 8 went green. Six findings,
+and the first one is a regression this project introduced two commits ago.
+
+- [ ] **T056** Make "stop injection" reach the injector that now runs from app start (contradicts)
+  - `stop_injection_by_user()` (`injection/overlay/process_manager.py:64`) sets `stopped_by_user = True`, ends the
+    LTF session, and kills runoverlay. It does not touch `RoseCslol.exe`.
+  - `stopped_by_user` is cleared on the next session (`overlay/overlay_manager.py:695`, `:886`, `:1658`), so the
+    action stops the current match, not injection.
+  - Before `94c3f0d feat: keep the injector running from app start`, the injector only existed while a session did,
+    so killing runoverlay was enough. Now the process stays, keeps its push endpoint, and rebuilds the overlay on
+    the next pick. FR-018 asks for "a single action that stops all injection".
+  - Fix: give the overlay manager a `stop_injector()` that ends the process and clears `live`/`overlay`, call it
+    from `stop_injection_by_user`, and prove it with a probe that asserts the process is gone afterwards.
+
+- [ ] **T057** Give the injector a way to be told "do not work" (missing)
+  - `Select-String -Path cslol-bridge/injector/*.cs -Pattern disabled` returns one unrelated hit
+    (`self-merge disabled`). The injector never reads `config.ini`'s `disabled` key, which the Python side writes.
+  - So a user-facing switch that lives in the config is invisible to the component that does the work. Either read
+    it at push time and answer `disabled`, or drop the key and make T056's stop the only switch - but not both.
+
+- [ ] **T058** Prove FR-009 end to end: an imported package is left byte-identical (partial)
+  - There is a unit test (`injection/tests/test_mod_archives.py:139 test_an_imported_fantome_is_stored_as_it_is`),
+    which covers the storing step. Nothing covers the real flow: import a package from disk, build a skin from it,
+    and require the source file's sha256 to be unchanged and every derived file to sit outside the package.
+  - This is the requirement that makes the library safe to share. It deserves a probe of its own.
+
+- [ ] **T059** Prove FR-017's proxy clause (missing)
+  - `probe-no-touch` covers the game directory and nothing else. FR-017 also says MUST NOT alter system proxy
+    settings.
+  - The code is clean - the only registry access is a read of `HKCU\Software\LTKBridge\ApiPort`
+    (`injection/tools/bridge.py:37-38`, `:161-167`) and there is no `SetValueEx` or `CreateKey` anywhere - but a
+    clean reading is not a test. Assert `ProxyEnable`/`ProxyServer` unchanged across a build.
+
+- [ ] **T060** Prove SC-007: after uninstall the game directory is byte-identical (missing)
+  - The third clause of FR-017. `probe-no-touch` proves it during a run; nothing proves it after the uninstaller.
+  - Cheap version: snapshot, install to a temp dir, uninstall, snapshot again. The game tree does not move.
+
+- [ ] **T061** Measure SC-006 at the size the spec asks for (partial)
+  - SC-006 says "after 50 distinct skins have been used". `probe-sound-matrix` reaches 24-25 pairs over 6
+    champions; `probe-footprint` measures one cache state.
+  - Either run the matrix to 50 or say in validation.md that the number is extrapolated from 25 with the budget
+    enforced per-eviction, so the ceiling holds by construction rather than by measurement.
+
+## What Phase 9 leaves open
+
+| Requirement | State | Why |
+|---|---|---|
+| FR-018 single stop action | **partial** | stops the match, not injection (T056, T057) |
+| FR-009 package untouched | partial | unit test only, no end-to-end probe (T058) |
+| FR-017 proxy clause | unverified | code is clean, nothing checks it (T059) |
+| SC-007 uninstall | **unverified** | T060 |
+| SC-006 50 skins | partial | measured at 25 (T061) |
