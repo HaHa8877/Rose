@@ -68,11 +68,31 @@ try {
     if ($game -and (Test-Path $game)) {
       $prev = $ErrorActionPreference
       $ErrorActionPreference = 'Continue'
-      & $mt mkoverlay $mods $out --game:$game --mods:zz_art --noTFT --ignoreConflict 2>&1 | Out-Null
+      # The game root has Chinese in it, and Windows PowerShell 5 hands command-line arguments to a
+      # native exe in the ANSI code page; mod-tools then reads them as UTF-8 and decides the folder is
+      # not a game. The 8.3 short path is pure ASCII, so the two agree. PowerShell 7 masks this, which
+      # is why the probe passed alone and failed in the suite.
+      $gameArg = $game
+      try {
+        $fso = New-Object -ComObject Scripting.FileSystemObject
+        $short = $fso.GetFolder($game).ShortPath
+        if ($short) { $gameArg = $short }
+      } catch { }
+      $mtOut = & $mt mkoverlay $mods $out --game:$gameArg --mods:zz_art --noTFT --ignoreConflict 2>&1
+      $mtCode = $LASTEXITCODE      # mkoverlay refuses to run while the injector is merging into the same cache, which happens when
+      # this probe follows the matrix probe in a suite run. One retry, then it is a real failure.
+      if ($mtCode -ne 0) {
+        Start-Sleep -Seconds 3
+        $mtOut = & $mt mkoverlay $mods $out --game:$gameArg --mods:zz_art --noTFT --ignoreConflict 2>&1
+        $mtCode = $LASTEXITCODE
+      }
       $ErrorActionPreference = $prev
 
       $merged = Join-Path $out ('DATA\FINAL\Champions\' + $Champion + '.wad.client')
-      Check 'mkoverlay produces the champion wad' (Test-Path $merged) ("{0:N0} B" -f (Get-Item $merged -ErrorAction SilentlyContinue).Length)
+      # Say why it failed, not just that it did: the same call passes on its own, so when it fails in
+      # the suite the interesting part is the exit code and the tool's own last line.
+      $why = if (Test-Path $merged) { "{0:N0} B" -f (Get-Item $merged).Length } else { "0 B (exit={0} game=[{1}] tail={2})" -f $mtCode, $game, (($mtOut | Select-Object -Last 1) -as [string]) }
+      Check 'mkoverlay produces the champion wad' (Test-Path $merged) $why
 
       if (Test-Path $merged) {
         foreach ($t in $targets) {

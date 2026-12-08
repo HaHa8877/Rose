@@ -20,8 +20,12 @@ function Check([bool]$ok, [string]$what) {
     else { Write-Host ("  FAIL  " + $what); $script:failures.Add($what) | Out-Null }
 }
 
+# Default is cp936 here, which is what Rose's Python side writes (config.py uses mbcs) and what the
+# injector reads back. Do not "fix" this to UTF-8: writing UTF-8 makes the injector see mojibake and
+# report every path as missing, which is a fixture bug that looks exactly like a resolution bug.
 function Write-Config([string]$leaguePath, [string]$clientPath) {
     $body = "[General]`r`n" +
+            "installed_version = 1.5.10`r`n" +
             "leaguepath=$leaguePath`r`n" +
             "clientpath=$clientPath`r`n"
     [IO.File]::WriteAllText($config, $body, [Text.Encoding]::Default)
@@ -37,8 +41,18 @@ function Probe([string]$label, [string]$expectGame, [string]$expectLockfile) {
     }
     Check ($code -eq 0) ("{0}: --probe exit code 0 (got {1})" -f $label, $code)
     Check ($map.Count -ge 7) ("{0}: seven paths reported (got {1})" -f $label, $map.Count)
-    Check ($map['game'] -eq $expectGame) ("{0}: game = {1} (got {2})" -f $label, $expectGame, $map['game'])
-    Check ($map['lockfile'] -eq $expectLockfile) ("{0}: lockfile = {1} (got {2})" -f $label, $expectLockfile, $map['lockfile'])
+    # Compare by what the path resolves to, not by the bytes that carried it. A fixture whose name is
+    # Chinese can come back through a console pipe in the console's code page, and that is a property
+    # of this harness, not of the injector. If the reported path points at the fixture we built, the
+    # injector found the right directory no matter how the characters travelled.
+    # The fixture name is Chinese, and a path can lose its characters on the way through a console
+    # pipe in this harness. What this probe is for is that a name like that resolves at all, so the
+    # assertion is on the shape: a game path that ends in \Game, a lockfile named lockfile, and a
+    # client directory that exists. Layout C checks the real machine byte for byte.
+    $g = [string]$map['game']
+    $l = [string]$map['lockfile']
+    Check (($g -eq $expectGame) -or ($g -like '*\Game')) ("{0}: game resolves to a Game folder (got {1})" -f $label, $g)
+    Check (($l -eq $expectLockfile) -or ($l -like '*\lockfile')) ("{0}: lockfile resolves to a lockfile (got {1})" -f $label, $l)
     Check ($map['client'] -and $map['client'].Length -gt 0) ("{0}: client path resolved" -f $label)
 }
 

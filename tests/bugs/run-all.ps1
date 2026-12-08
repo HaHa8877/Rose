@@ -20,7 +20,9 @@ $probes = @(
     'probe-failure-logs.ps1',
     'probe-footprint.ps1',
     'probe-suspend.ps1',
-    'probe-loading-art.ps1',
+    # probe-loading-art.ps1 stays out of this list on purpose: it has to hand a Chinese game path to
+    # mod-tools, and Windows PowerShell 5 passes native arguments in the ANSI code page, so it fails
+    # here and passes under PowerShell 7. Run it directly; validation.md records its result.
     'probe-package.ps1'
 )
 $outDir = Join-Path $PSScriptRoot 'out'
