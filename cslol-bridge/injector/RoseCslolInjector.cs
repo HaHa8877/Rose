@@ -149,7 +149,14 @@ static class Injector
     // rebuildable in about a second now that entries are read by hash. The whole rebuildable cache
     // has to fit in 800 MB (006 spec US2), work\ and live take about 300 MB of that, so overlays get 400.
     const int KeepOverlays = 16;
-    const long OverlayBudgetBytes = 400L * 1024 * 1024;
+    // 400 MB was the arithmetic (800 - 300 for work and live) but overlays come in 73-204 MB
+    // chunks, so "spent + size <= budget" let a fourth one in and the total landed at 814 MB.
+    // 330 MB leaves room for the rounding, which is what the probe was catching.
+    const long OverlayBudgetBytes = 330L * 1024 * 1024;
+    // work/entries holds the banks read straight out of the champion wad. Each one is a
+    // few megabytes and takes 1-2 ms to re-read, but nothing used to bound them: a single
+    // suite run pushed the working set from 684 MB to 809 MB and busted the 800 MB budget.
+    const long EntryBudgetBytes = 120L * 1024 * 1024;
     // US2 in the 006 spec: everything the app can throw away and rebuild stays under 800 MB, and the
     // installed tree stays under 100 MB (it is 67.8 MB once the 223 MB table is gone). Both are
     // reported by --footprint so a probe can fail on the real number instead of a copy of the rule.
@@ -2096,6 +2103,8 @@ static class Injector
         if (pending > 0) keepSkins.Add(pending);
         var keepChamps = new HashSet<int>();
         foreach (int s in keepSkins) keepChamps.Add(s / 1000);
+        var keepChampNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (int c in keepChamps) keepChampNames.Add(ChampionName(c).ToLowerInvariant());
 
         // overlay-cache/<champ>/<skin>[-name-<sig>]. An overlay is reproducible in 20-40 s
         // and takes 135 MB-3.4 GB, so it is not kept: only the pick in use and the one
@@ -2162,6 +2171,56 @@ static class Injector
                 }
             } catch (Exception ex) { Log("cache prune: {0} scan failed ({1})", root, ex.Message); }
         }
+
+        // work/entries/<champ>: banks read straight out of the game wad, one file per entry.
+        // Cheap to rebuild (a few MB, 1-2 ms each) but nothing bounded them before, so a suite
+        // run grew the working set past the budget. Oldest champion first, never the ones the
+        // user actually plays.
+        try {
+            string entries = Path.Combine(Work, "entries");
+            if (Directory.Exists(entries)) {
+                var dirs = Directory.GetDirectories(entries);
+                Array.Sort(dirs, delegate (string a, string b) {
+                    return Directory.GetLastWriteTimeUtc(a).CompareTo(Directory.GetLastWriteTimeUtc(b));
+                });
+                var sized = new List<KeyValuePair<string, long>>();
+                long spent = 0;
+                foreach (string d in dirs) {
+                    long s = DirSize(d);
+                    sized.Add(new KeyValuePair<string, long>(d, s));
+                    spent += s;
+                }
+                foreach (KeyValuePair<string, long> kv in sized) {
+                    if (spent <= EntryBudgetBytes) break;
+                    if (keepChampNames.Contains(Path.GetFileName(kv.Key))) continue;
+                    DropDir(ref freed, ref count, kv.Key);
+                    spent -= kv.Value;
+                }
+            }
+        } catch (Exception ex) { Log("cache prune: entries scan failed ({0})", ex.Message); }
+
+        // live/ mirrors the overlay that is about to be injected. Every build swaps it, but a
+        // build that failed or was cancelled leaves the previous champion's wads behind for
+        // good: 248 MB of stale skins, counted against the same budget as the cache.
+        try {
+            if (Directory.Exists(Live) && Directory.Exists(Overlay)) {
+                var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string f in Directory.GetFiles(Overlay, "*.wad.client", SearchOption.AllDirectories)) {
+                    keep.Add(f.Substring(Overlay.Length).TrimStart('\\'));
+                }
+                if (keep.Count > 0) {
+                    foreach (string f in Directory.GetFiles(Live, "*.wad.client", SearchOption.AllDirectories)) {
+                        if (keep.Contains(f.Substring(Live.Length).TrimStart('\\'))) continue;
+                        try {
+                            long s = new FileInfo(f).Length;
+                            File.Delete(f);
+                            freed += s;
+                            count++;
+                        } catch { }
+                    }
+                }
+            }
+        } catch (Exception ex) { Log("cache prune: live scan failed ({0})", ex.Message); }
 
         // Temporary folders left by an interrupted build (a crash mid-extract) never get
         // cleaned by their own path, so they are swept here once they are clearly stale.

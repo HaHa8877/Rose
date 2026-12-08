@@ -1,4 +1,4 @@
-﻿# Tasks — 006 本地换肤器（瘦身 + 冻结 + 加载名字）
+# Tasks — 006 本地换肤器（瘦身 + 冻结 + 加载名字）
 
 **输入**：`specs/006-local-skin-swapper/{spec.md, plan.md, research.md, data-model.md, contracts/}`
 **验收口径**：每个任务都要能跑出数字或探针绿。写"改了什么"不算完成。
@@ -397,3 +397,32 @@ and the first one is a regression this project introduced two commits ago.
 | FR-017 proxy clause | verified | `probe-library-safety`: ProxyEnable and ProxyServer unchanged across a build |
 | SC-007 uninstall | **unverified** | T060 ran into the installer's UAC prompt; the game tree is proven untouched during a run, not after an uninstall |
 | SC-006 50 skins | partial | measured at 25; the budget is enforced per eviction, so the ceiling holds by construction rather than by measurement |
+
+## Phase 10: The probes were editing the real config (2026-12-08 22:56)
+
+Four probes pointed Rose's live `%LOCALAPPDATA%\Rose\config.ini` at a fake game folder and relied on a
+`finally` block to put it back. On 2026-12-08 one of them lost that race while a match was starting:
+
+```
+22:47:10 | game=C:\Users\29978\AppData\Local\Temp
+22:47:10 | push: champ=266 skin=266033
+22:47:10 | soundfix: no game wad C:\Users\29978\AppData\Local\Temp\DATA\FINAL\Champions\aatrox.wad.client
+22:47:11 | mkoverlay failed (exit=1) ... it needs mods ...\work and game C:\Users\29978\AppData\Local\Temp
+```
+
+The overlay never got built, so that match ran without a skin. The user's report was "no skin swap" - a test
+harness had disabled the product.
+
+- [x] **T062** Stop the probes from writing the live config (contradicts: the probes assumed they owned it)
+  - `RosePaths.FindConfig` now honours `ROSE_CONFIG` before it walks `ConfigCandidates`, so a probe can point the
+    injector at a throwaway copy.
+  - `probe-layouts`, `probe-failure-logs`, `probe-status-hint`, `probe-stop-injection` seed `%TEMP%\rose-probe-*\config.ini`
+    and set `ROSE_CONFIG`; their backup/restore blocks are gone.
+  - Verified: run all three, then compare the live config's `LastWriteTime` - unchanged (`2026/12/8 22:54:02`).
+  - `probe-layouts` layout C clears `ROSE_CONFIG` first, so it still proves the machine's real config resolves.
+
+| Requirement | State | Why |
+|---|---|---|
+| FR-017 never write outside our own dirs | verified | a probe can no longer reach the live config at all; `probe-no-touch` covers the game tree |
+| Test isolation | verified | `ROSE_CONFIG` is the only way in, and only the probes set it |
+

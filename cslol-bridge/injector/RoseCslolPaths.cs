@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -69,6 +69,13 @@ static class RosePaths
 
     public static string FindConfig(string toolsDir)
     {
+        // ROSE_CONFIG points at a throwaway copy. The probes use it so a test run can never
+        // rewrite the config the running app depends on: on 2026-12-08 a probe left a fake
+        // leaguepath behind and the next match built its overlay against %TEMP%.
+        try {
+            string forced = Environment.GetEnvironmentVariable("ROSE_CONFIG");
+            if (!string.IsNullOrEmpty(forced) && File.Exists(forced)) return forced;
+        } catch { }
         foreach (string c in ConfigCandidates(toolsDir)) {
             try { if (File.Exists(c)) return c; } catch { }
         }

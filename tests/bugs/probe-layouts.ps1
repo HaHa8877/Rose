@@ -1,4 +1,4 @@
-﻿<#
+<#
 003 T043: the client can be installed on any drive under any name, including Chinese names
 with spaces. This probe fabricates three layouts, points Rose's config at each one in turn,
 and requires --probe to resolve all seven paths and exit 0 - then restores the real config.
@@ -11,8 +11,10 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '_common.ps1')
 
 $exe = 'D:\cslol\Rose\_internal\rose-cslol\RoseCslol.exe'
-$config = Join-Path $env:LOCALAPPDATA 'Rose\config.ini'
-$backup = Join-Path $env:TEMP 'rose-config-probe-backup.ini'
+# Never touch the live config. ROSE_CONFIG points the injector at this throwaway copy, so a
+# probe that dies mid-run cannot leave a fake leaguepath behind for the next real match.
+$config = Join-Path $env:TEMP 'rose-probe-layouts\config.ini'
+$env:ROSE_CONFIG = $config
 
 $failures = New-Object System.Collections.Generic.List[string]
 function Check([bool]$ok, [string]$what) {
@@ -59,8 +61,6 @@ function Probe([string]$label, [string]$expectGame, [string]$expectLockfile) {
 Write-Host "probe: install layouts"
 
 if (-not (Test-Path (Split-Path -Parent $config))) { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $config) | Out-Null }
-$hadConfig = Test-Path $config
-if ($hadConfig) { Copy-Item $config $backup -Force }
 
 $rootA = Join-Path $env:TEMP '英雄联盟 (26)'
 $rootB = Join-Path $env:TEMP 'lol test dir'
@@ -81,12 +81,14 @@ try {
     Probe 'layout B (ascii + space, no clientpath)' (Join-Path $rootB 'Game') (Join-Path $rootB 'LeagueClient\lockfile')
 
     # C: the machine's real configuration must still resolve after the fixtures.
-    if ($hadConfig) { Copy-Item $backup $config -Force }
+    $env:ROSE_CONFIG = $null
     $lines = & $exe --probe 2>$null
     Check ($LASTEXITCODE -eq 0) 'layout C (this machine): --probe exit code 0'
     Check (($lines | Where-Object { $_ -like 'lockfile=*' }) -ne $null) 'layout C (this machine): lockfile reported'
 } finally {
-    if ($hadConfig) { Copy-Item $backup $config -Force -ErrorAction SilentlyContinue }
+    $env:ROSE_CONFIG = $null
+    $scratch = Split-Path -Parent $config
+    if (Test-Path $scratch) { Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue }
     foreach ($root in @($rootA, $rootB)) {
         if (Test-Path $root) { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
     }

@@ -1,4 +1,4 @@
-﻿# FR-019 / SC-008: a failure the player can see has to name the subsystem and an action.
+# FR-019 / SC-008: a failure the player can see has to name the subsystem and an action.
 #
 # `--status` reported the last failure verbatim, and a verbatim line is not actionable. This provokes
 # a real build failure (point the config at an empty directory, so the game wad is not there), then
@@ -22,17 +22,17 @@ $exe = Get-Injector
 Check 'the injector is installed' ([bool]$exe) $exe
 if (-not $exe) { Finish 'status-hint' $OutDir; exit 1 }
 
-$config = Join-Path $env:LOCALAPPDATA 'Rose\config.ini'
-$backup = $config + '.status-hint-bak'
+# Never touch the live config: ROSE_CONFIG points the injector at this throwaway copy.
+$config = Join-Path $env:TEMP 'rose-probe-status\config.ini'
 $fake = Join-Path $env:TEMP 'rose-no-such-game'
-$hadConfig = Test-Path $config
-if ($hadConfig) { Copy-Item $config $backup -Force }
 
 try {
     if (Test-Path $fake) { Remove-Item $fake -Recurse -Force }
     New-Item -ItemType Directory -Force -Path (Join-Path $fake 'DATA\FINAL\Champions') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $config) | Out-Null
     $body = "[General]`r`ninstalled_version = 1.5.10`r`nleaguepath=$fake`r`n"
     [IO.File]::WriteAllText($config, $body, [Text.Encoding]::Default)
+    $env:ROSE_CONFIG = $config
 
     # A build has to fail for there to be a failure to phrase. The exit code is not the assertion.
     & $exe --test $Champion $Skin 2>&1 | Out-Null
@@ -46,15 +46,9 @@ try {
     Check 'the next step is not a repeat of the failure' ([string]$s.nextStep -ne [string]$s.lastBuildFailure) 'different text'
 }
 finally {
-    if ($hadConfig) {
-        # The config is small and frequently open; a single Copy-Item can lose the race and leave the
-        # fixture in place, which makes the *next* probe fail for a reason that has nothing to do with it.
-        for ($i = 0; $i -lt 5; $i++) {
-            try { Copy-Item $backup $config -Force -ErrorAction Stop; break }
-            catch { Start-Sleep -Milliseconds 300 }
-        }
-        Remove-Item $backup -Force -ErrorAction SilentlyContinue
-    }
+    $env:ROSE_CONFIG = $null
+    $scratch = Split-Path -Parent $config
+    if (Test-Path $scratch) { Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue }
     if (Test-Path $fake) { Remove-Item $fake -Recurse -Force -ErrorAction SilentlyContinue }
 }
 

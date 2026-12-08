@@ -1,4 +1,4 @@
-﻿# T056 / T057: "stop injection" has to reach the component that does the work.
+# T056 / T057: "stop injection" has to reach the component that does the work.
 #
 # Before 94c3f0d the bridge only existed while a session did, so killing runoverlay stopped
 # injection. The bridge now runs from app start and keeps its push endpoint, so the old stop left it
@@ -23,10 +23,12 @@ $exe = Get-Injector
 Check 'the injector is installed' ([bool]$exe) $exe
 if (-not $exe) { Finish 'stop-injection' $OutDir; exit 1 }
 
-$config = Join-Path $env:LOCALAPPDATA 'Rose\config.ini'
-$backup = $config + '.stop-probe-bak'
-$hadConfig = Test-Path $config
-if ($hadConfig) { Copy-Item $config $backup -Force }
+# Never touch the live config: seed a throwaway copy and point the injector at it with ROSE_CONFIG.
+$liveConfig = Join-Path $env:LOCALAPPDATA 'Rose\config.ini'
+$config = Join-Path $env:TEMP 'rose-probe-stop\config.ini'
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $config) | Out-Null
+Copy-Item $liveConfig $config -Force
+$env:ROSE_CONFIG = $config
 
 function Write-Disabled([bool]$off) {
     $lines = @()
@@ -79,13 +81,9 @@ try {
     Check 'no bridge survives a stop' (-not (Get-Process -Name 'RoseCslol' -ErrorAction SilentlyContinue)) 'process table'
 }
 finally {
-    if ($hadConfig) {
-        for ($i = 0; $i -lt 5; $i++) {
-            try { Copy-Item $backup $config -Force -ErrorAction Stop; break }
-            catch { Start-Sleep -Milliseconds 300 }
-        }
-        Remove-Item $backup -Force -ErrorAction SilentlyContinue
-    }
+    $env:ROSE_CONFIG = $null
+    $scratch = Split-Path -Parent $config
+    if (Test-Path $scratch) { Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 # With the switch restored, a build must work again - otherwise the probe left the app broken.

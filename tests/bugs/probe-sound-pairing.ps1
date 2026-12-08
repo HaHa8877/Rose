@@ -1,4 +1,4 @@
-﻿<#
+<#
 004 US1: a skin only sounds right when its events bank and its audio bank are a pair -
 every media id the events bank asks for must exist in the audio bank next to it. This probe
 judges the *built overlay*, not the intention: it unpacks the champion wad the game will
@@ -77,8 +77,14 @@ foreach ($p in $pairs) {
     $before = 0
     if (Test-Path $logPath) { $before = (Get-Content $logPath).Count }
     & $exe --test $champ $skin | Out-Null
+    # The injector writes its log from its own process, so the last line can land a moment after
+    # --test returns. Poll for the line that proves the build instead of reading once.
     $tail = @()
-    if (Test-Path $logPath) { $tail = @(Get-Content $logPath | Select-Object -Skip $before) }
+    for ($i = 0; $i -lt 20; $i++) {
+        if (Test-Path $logPath) { $tail = @(Get-Content $logPath | Select-Object -Skip $before) }
+        if (($tail -join "`n") -match 'soundfix: (paired|base audio is already|cached)|overlay cache hit|overlay merge failed') { break }
+        Start-Sleep -Milliseconds 250
+    }
     $tailText = $tail -join [Environment]::NewLine
 
     if (-not (Test-Path $overlay)) {

@@ -1,4 +1,4 @@
-﻿<#
+<#
 003 T054: FR-012 says every failure branch leaves exactly one actionable log line.
 Until now nothing checked that - the wording was verified by reading the code only.
 
@@ -35,15 +35,18 @@ $bridge = Join-Path $env:LOCALAPPDATA 'Rose\cslol-bridge'
 $logPath = Join-Path $bridge 'injector.log'
 $ovCache = Join-Path $bridge ("overlay-cache\" + $Champ)
 $outDir = Join-Path $PSScriptRoot 'out'
-$configPath = Join-Path $env:LOCALAPPDATA 'Rose\config.ini'
-$configBackup = Join-Path $env:TEMP 'rose-config.probe-bak'
+# Never touch the live config. Seed a throwaway copy and point the injector at it through
+# ROSE_CONFIG, so a probe that dies mid-run cannot leave a fake leaguepath behind for the next
+# real match (that happened on 2026-12-08 and the match built its overlay against %TEMP%).
+$liveConfig = Join-Path $env:LOCALAPPDATA 'Rose\config.ini'
+$configPath = Join-Path $env:TEMP 'rose-probe-failure\config.ini'
 $fakeGame = Join-Path $env:TEMP 'rose-fake-game'
 
 Write-Host 'probe: failure logs'
 
 if (-not (Test-Path $exe)) { Check 'injector present' $false; Finish 'failure-logs' $outDir }
 if (-not (Test-Path $modTools)) { Check 'mod-tools.exe present' $false; Finish 'failure-logs' $outDir }
-if (-not (Test-Path $configPath)) { Check 'config.ini present' $false; Finish 'failure-logs' $outDir }
+if (-not (Test-Path $liveConfig)) { Check 'config.ini present' $false; Finish 'failure-logs' $outDir }
 if (Test-Path $backup) { Remove-Item $backup -Force }
 if (-not (Clear-ToolHolders)) {
     Skip-Probe 'failure logs' 'a Rose-started (elevated) injector is running and cannot be stopped from here'
@@ -80,8 +83,9 @@ function Set-FakeGame {
 $configSaved = $false
 $restored = $false
 try {
-    Copy-Item $configPath $configBackup -Force
-    $configSaved = $true
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $configPath) | Out-Null
+    Copy-Item $liveConfig $configPath -Force
+    $env:ROSE_CONFIG = $configPath
     Set-FakeGame
 
     Copy-Item $modTools $backup -Force
@@ -144,8 +148,7 @@ try {
     Stop-ToolHolders
     Copy-Item $backup $modTools -Force
     $restored = $true
-    Copy-Item $configBackup $configPath -Force
-    $configSaved = $false
+    $env:ROSE_CONFIG = $null
     if (Test-Path $ovCache) { Remove-Item $ovCache -Recurse -Force }
     $mark3 = LineCount
     & $exe --test $Champ $Skin | Out-Null
@@ -156,10 +159,9 @@ try {
     Check ('the overlay came from a merge or from mod-tools, merged=' + $merged.Count) (($merged.Count -ge 1) -or ($ok.Count -ge 1))
 }
 finally {
-    if ($configSaved -and (Test-Path $configBackup)) {
-        Copy-Item $configBackup $configPath -Force -ErrorAction SilentlyContinue
-    }
-    if (Test-Path $configBackup) { Remove-Item $configBackup -Force -ErrorAction SilentlyContinue }
+    $env:ROSE_CONFIG = $null
+    $scratch = Split-Path -Parent $configPath
+    if (Test-Path $scratch) { Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue }
     for ($i = 0; $i -lt 20; $i++) {
         try { Copy-Item $backup $modTools -Force -ErrorAction Stop; break }
         catch { Start-Sleep -Milliseconds 500 }
