@@ -83,7 +83,7 @@
   - 把 `probe-footprint.ps1` 加进列表（放在 `probe-wad-reader.ps1` 之后）
   - **判据**：`probes: 14 passed, 0 failed`
 
-- [ ] **T013** P1 端到端验真 → `T012`
+- [x] **T013** P1 端到端验真 → `T012`
   - 在没有表的安装目录跑一次真实构建 + 一次 `--sound-report`
   - **判据**：构建成功、产物 `--wad-info` 条目数正确、14 探针全绿；把结果补进 `research.md` R2
 
@@ -91,24 +91,24 @@
 
 ## Phase 3 — P2 冻结游戏（解决"来不及"）
 
-- [ ] **T014** 新建 `cslol-bridge\injector\RoseCslolSuspend.cs` → `T004`
+- [x] **T014** 新建 `cslol-bridge\injector\RoseCslolSuspend.cs` → `T004`
   - `sealed class SuspendWindow { int Pid; DateTime StartedAtUtc; int DeadlineMs; DateTime? ReleasedAtUtc; }`
   - `static class GameSuspend { Available, UnavailableReason, Acquire(int deadlineMs, out string reason), Release(SuspendWindow, out string error) }`
   - P/Invoke：`OpenProcess`、`NtSuspendProcess`、`NtResumeProcess`（`ntdll`），`CloseHandle`
   - `Acquire` 对"预期内失败"返回 `null` + reason，不抛异常
   - **判据**：编译通过；存在名为 `League of Legends` 的替身进程时 `Acquire` 返回窗口
 
-- [ ] **T015** `Acquire` 前置条件与日志（`contracts/suspend.md` C1/C4）→ `T014`
+- [x] **T015** `Acquire` 前置条件与日志（`contracts/suspend.md` C1/C4）→ `T014`
   - 四条前置：elevated、恰好一个游戏进程、确实需要构建、当前没有已持有的窗口
   - 日志：`suspend: paused pid {pid} for up to {deadline} ms (skin {champ}/{skin})`；跳过时 `suspend: not pausing, {reason}`，reason ∈ `not elevated` / `no game process` / `nothing to build` / `already paused` / `open process failed ({win32})`
   - **判据**：非提权运行时日志出现 `not pausing, not elevated`，构建仍成功
 
-- [ ] **T016** `Release` 保证（C2）→ `T015`
+- [x] **T016** `Release` 保证（C2）→ `T015`
   - 幂等；已释放再释放返回成功；句柄失效（游戏退出）时日志 `resume skipped, the game is gone`
   - 窗口不落盘（无任何文件记录"已暂停"）
   - **判据**：连续 `Release` 两次第二次返回 `true` 且无异常
 
-- [ ] **T017** 接入 `BuildBaseOverlay` → `T016`
+- [x] **T017** 接入 `BuildBaseOverlay` → `T016`
   - 取 `BuildLock` 之后 `Acquire(15000, out why)`；`finally` 里 `Release`
   - 成功日志 `suspend: resumed pid {pid} after {ms} ms`；到点日志 `suspend: resumed pid {pid} at the {deadline} ms deadline, the build was still running`
   - 提供 `static readonly bool SuspendEnabled = true;`（回滚开关）
@@ -118,12 +118,12 @@
   - `Prepared || suspendAvailable` 为假时，在选人阶段发出一次提醒（日志 `ready: this skin cannot be ready before the loading screen ({reason})` + 前端提示）
   - **判据**：非提权 + 无预建时出现该行；有预建时不出现
 
-- [ ] **T019** 新探针 `tests\bugs\probe-suspend.ps1` → `T018`
+- [x] **T019** 新探针 `tests\bugs\probe-suspend.ps1` → `T018`
   - 用探针自己启动的替身进程（`powershell -NoProfile -Command 'while(1){$i++;Set-Content hb $i;Start-Sleep 100}'`）代替游戏，改名不可行 → 改为：探针直接调用 `GameSuspend` 的测试入口 `--suspend-probe <pid> <ms>`
   - 断言（对应 C6）：无进程时拒绝且说明原因；有进程时 `paused`/`resumed` 成对且替身心跳恢复推进；200 ms 截止路径恰好一条 `at the 200 ms deadline`；构建失败后仍恢复；日志里没有"无 paused 的 resumed"
   - **判据**：5 条全 PASS
 
-- [ ] **T020** `run-all.ps1` 14 → 15 → `T019`
+- [x] **T020** `run-all.ps1` 14 → 15 → `T019`
   - **判据**：`probes: 15 passed, 0 failed`
 
 ---

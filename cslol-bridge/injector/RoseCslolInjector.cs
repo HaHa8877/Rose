@@ -945,6 +945,12 @@ static class Injector
         }
         lock (BuildLock) {
             if (CacheMatches(marker, cached, skinId, gkey)) return cached;
+            // The build has to land before the game reads its archives, and nothing here controls
+            // that window. The reference launcher pauses the game for exactly this long (research
+            // R1); Acquire declines with a reason instead of throwing, and Release sits in finally
+            // so no exit path can leak a frozen game.
+            string suspendWhy;
+            RoseCslol.SuspendWindow pause = RoseCslol.GameSuspend.Acquire(SuspendDeadlineMs, out suspendWhy);
             try {
                 string modName = "rose_" + skinId;
                 string modDir = Path.Combine(Work, "mods", modName);
@@ -1061,6 +1067,10 @@ static class Injector
 
                 return cached;
             } catch (Exception ex) { Log("build failed: {0}", ex.Message); return null; }
+            finally {
+                string resumeError;
+                RoseCslol.GameSuspend.Release(pause, out resumeError);
+            }
         }
     }
 
@@ -1075,6 +1085,10 @@ static class Injector
     // The game rejects a wad whose header signature no longer matches its table, so the
     // self-merge path is off until that signature can be rebuilt. See research R20.
     static readonly bool SelfMergeEnabled = false;
+
+    // How long the game may stay paused while an overlay is built (contracts/suspend.md C2).
+    // A frozen game is worse than an unprotected build, so this fires even mid-build.
+    const int SuspendDeadlineMs = 15000;
 
     // never touches a map.
     static string BuildChampionOverlay(string game, int championId, string cached, List<string> modWadPaths, out string error)
@@ -2381,6 +2395,7 @@ static class Injector
         bool test = args.Length > 0 && args[0] == "--test";
         bool warm = args.Length > 0 && args[0] == "--warm";
         Log("start tools={0} args={1}", ToolsDir, string.Join(" ", args));
+        RoseCslol.GameSuspend.AttachLogger(delegate(string line) { Log("{0}", line); });
         try {
             var id = System.Security.Principal.WindowsIdentity.GetCurrent();
             var pr = new System.Security.Principal.WindowsPrincipal(id);
@@ -2391,6 +2406,37 @@ static class Injector
 
         bool readOnly = args.Length > 0 && (args[0] == "--wad-info" || args[0] == "--wad-read" || args[0] == "--pair-check" || args[0] == "--pair-check-wad" || args[0] == "--sound-report" || args[0] == "--probe");
         if (!readOnly) EnsureCacheOnRoomiestDrive();
+
+        if (args.Length > 0 && args[0] == "--sleep-worker") {
+            // A stand-in "game" for probe-suspend.ps1: it writes a heartbeat file, so the probe
+            // can prove the process really stopped and really came back (contracts/suspend.md C6).
+            int lifeMs = args.Length > 1 ? int.Parse(args[1]) : 60000;
+            string beatPath = args.Length > 2 ? args[2] : Path.Combine(Path.GetTempPath(), "rose-beat-" + Process.GetCurrentProcess().Id + ".txt");
+            int until = Environment.TickCount + lifeMs;
+            while (Environment.TickCount < until) {
+                try { File.AppendAllText(beatPath, DateTime.UtcNow.Ticks + "\n"); } catch { }
+                Thread.Sleep(100);
+            }
+            return 0;
+        }
+
+        if (args.Length > 0 && args[0] == "--suspend-selftest") {
+            // The pause path run against a stand-in process rather than the game. hold > 0 means
+            // release after that many ms; hold <= 0 means leave it to the deadline timer.
+            int pid = args.Length > 1 ? int.Parse(args[1]) : 0;
+            int deadline = args.Length > 2 ? int.Parse(args[2]) : 15000;
+            int hold = args.Length > 3 ? int.Parse(args[3]) : 400;
+            string why;
+            RoseCslol.SuspendWindow w = RoseCslol.GameSuspend.AcquirePid(pid, deadline, out why);
+            Console.Out.WriteLine(w == null ? "paused=0 reason=" + why : "paused=1 pid=" + w.Pid);
+            Console.Out.Flush();
+            if (w != null) {
+                if (hold > 0) Thread.Sleep(hold);
+                string err;
+                RoseCslol.GameSuspend.Release(w, out err);
+            }
+            return w == null ? 3 : 0;
+        }
 
         if (args.Length > 0 && args[0] == "--elevated") {
             bool adm = false;
