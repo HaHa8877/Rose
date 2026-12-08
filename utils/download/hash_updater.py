@@ -11,6 +11,8 @@ this used before took 9 calls per start, 18 when the files changed).
 """
 
 import json
+import os
+import struct
 import requests
 from pathlib import Path
 from typing import Optional, Dict, Callable
@@ -187,6 +189,62 @@ def combine_hash_files(contents: list[bytes]) -> bytes:
     return combined.encode('utf-8')
 
 
+RHIX_MAGIC = 0x58494852   # "RHIX", the binary index the injector reads
+RHIX_VERSION = 1
+SOUND_SUFFIXES = (
+    b"_sfx_audio.bnk",
+    b"_sfx_events.bnk",
+    b"_vo_audio.bnk",
+    b"_vo_audio.wpk",
+    b"_vo_events.bnk",
+)
+
+
+def write_sound_index(text_bytes: bytes, dst: Path) -> int:
+    """Reduce the combined hash table to the sound index the injector ships with.
+
+    The table's first column already *is* the XXH64 of the path, so this is a filter and a
+    repack, not a hash computation. Keeping the 223 MB text on disk bought nothing: the injector
+    only ever asks it about sound banks, and the whole point of 006 is a small install. The
+    injector reads this file as a plain HashIndex (magic "RHIX", version 1).
+
+    Returns the number of entries written.
+    """
+    rows = []
+    for line in text_bytes.splitlines():
+        space = line.find(b" ")
+        if space <= 0:
+            continue
+        path = line[space + 1:].strip()
+        if not path.endswith(SOUND_SUFFIXES):
+            continue
+        try:
+            value = int(line[:space], 16)
+        except ValueError:
+            continue
+        if not path or len(path) > 0xFFFF:
+            continue
+        rows.append((value, path))
+
+    buf = bytearray()
+    buf += struct.pack("<I", RHIX_MAGIC)
+    buf += struct.pack("<I", RHIX_VERSION)
+    buf += struct.pack("<I", len(rows))
+    buf += struct.pack("<q", len(text_bytes))
+    buf += struct.pack("<q", 0)
+    for value, path in rows:
+        buf += struct.pack("<Q", value)
+        buf += struct.pack("<H", len(path))
+        buf += path
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".tmp")
+    with open(tmp, "wb") as f:
+        f.write(bytes(buf))
+    os.replace(tmp, dst)
+    return len(rows)
+
+
 def update_hash_files(status_callback: Optional[Callable[[str], None]] = None, dev_mode: bool = False) -> bool:
     """Check for updates and download/combine hash files if needed
     
@@ -310,16 +368,34 @@ def update_hash_files(status_callback: Optional[Callable[[str], None]] = None, d
         with open(target_path, 'wb') as f:
             f.write(combined_content)
         size_mb = len(combined_content) / (1024 * 1024)
-        log_success(log, f"Successfully created {TARGET_FILE} ({size_mb:.1f} MB)", "")
         updater_log.info(f"Successfully created {TARGET_FILE} ({size_mb:.1f} MB)")
-        if status_callback:
-            status_callback(f"Successfully created {TARGET_FILE} ({size_mb:.1f} MB)")
     except IOError as e:
         log.error(f"Failed to write {TARGET_FILE}: {e}")
         updater_log.error(f"Failed to write {TARGET_FILE}: {e}")
         if status_callback:
             status_callback(f"Failed to write {TARGET_FILE}")
         return False
+
+    # Then trade the text for the index. The injector only needs the sound rows, so the 223 MB
+    # table is rebuilt into a ~6 MB binary and deleted; the features that used to read the text
+    # (wad-extract, the whole-wad unpack) left in 006 as well.
+    index_path = tools_dir.parent / "rose-cslol" / "hashes.sfx.idx"
+    try:
+        rows = write_sound_index(combined_content, index_path)
+        size_kb = index_path.stat().st_size / 1024
+        updater_log.info(f"Wrote {index_path.name}: {rows} sound entries ({size_kb:.0f} KB)")
+        log_success(log, f"Sound index ready ({rows} entries)", "")
+        if status_callback:
+            status_callback(f"Sound index ready ({rows} entries)")
+        try:
+            target_path.unlink()
+            updater_log.info(f"Removed {TARGET_FILE}; the sound index replaces it")
+        except OSError as exc:
+            updater_log.warning(f"Could not remove {TARGET_FILE}: {exc}")
+    except (OSError, struct.error) as exc:
+        # A failed index leaves the table in place: a big install beats a silent skin.
+        updater_log.error(f"Could not build the sound index, keeping {TARGET_FILE}: {exc}")
+        log.error(f"Could not build the sound index: {exc}")
     
     # Record what was downloaded: the next start compares these ETags
     if len(etags) == len(HASH_FILES):

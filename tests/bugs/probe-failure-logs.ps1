@@ -85,10 +85,11 @@ try {
     Set-FakeGame
 
     Copy-Item $modTools $backup -Force
-    # A stub that cannot produce an overlay, and that exits on its own: wad-extract.exe
-    # rejects cslol's arguments, so the build fails without leaving a process behind.
+    # A stub that cannot produce an overlay, and that exits on its own: wad-make.exe rejects
+    # cslol's arguments, so the build fails without leaving a process behind. (It used to be
+    # wad-extract.exe, which no longer ships.)
     Stop-ToolHolders
-    Copy-Item (Join-Path $tools 'wad-extract.exe') $modTools -Force
+    Copy-Item (Join-Path $tools 'wad-make.exe') $modTools -Force
 
     if (Test-Path $ovCache) { Remove-Item $ovCache -Recurse -Force }
 

@@ -177,7 +177,10 @@ sealed class ChampionBankIndex
         const string sfx = "assets/sounds/wwise2016/sfx/characters/";
         yield return sfx + low + "/skins/base/" + low + "_base_sfx_audio.bnk";
         yield return sfx + low + "/skins/base/" + low + "_base_sfx_events.bnk";
-        for (int n = 1; n <= 99; n++) {
+        // Skin numbers run past 99 in the live data: 102, 103, 106, 116 and the mythic 301
+        // all exist, and a mod's events bank can point at any of them. Stopping at 99 made
+        // Akali 84107 fall back to "same as base" and go silent once the hash table was gone.
+        for (int n = 1; n <= 399; n++) {
             string nn = n.ToString("D2");
             string dir = sfx + low + "/skins/skin" + nn + "/";
             yield return dir + low + "_skin" + nn + "_sfx_audio.bnk";
@@ -190,7 +193,7 @@ sealed class ChampionBankIndex
         const string root = "assets/characters/";
         yield return root + low + "/skins/base/" + low + "loadscreen.tex";
         yield return root + low + "/skins/base/" + low + "loadscreen_le.tex";
-        for (int n = 1; n <= 99; n++) {
+        for (int n = 1; n <= 399; n++) {
             string nn = n.ToString("D2");
             string dir = root + low + "/skins/skin" + nn + "/";
             yield return dir + low + "loadscreen_" + nn + ".tex";

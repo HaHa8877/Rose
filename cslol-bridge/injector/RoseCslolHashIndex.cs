@@ -76,6 +76,15 @@ namespace RoseCslol
             var empty = new HashIndex(new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase), hashesTxt);
             if (string.IsNullOrEmpty(hashesTxt) || !File.Exists(hashesTxt))
             {
+                // The table may ship as a prebuilt index instead of 223 MB of text. With no
+                // source file there is nothing to fingerprint, so the index is trusted on its
+                // own magic and version; a corrupt one simply fails to load and we run on the
+                // naming rules alone.
+                if (!string.IsNullOrEmpty(indexPath) && File.Exists(indexPath))
+                {
+                    var shipped = TryLoadStandalone(indexPath);
+                    if (shipped != null) return shipped;
+                }
                 return empty;
             }
 
@@ -162,6 +171,41 @@ namespace RoseCslol
             }
             if (File.Exists(indexPath)) File.Delete(indexPath);
             File.Move(tmp, indexPath);
+        }
+
+        /// <summary>
+        /// Loads an index with no source table beside it. The fingerprint fields are read and
+        /// discarded: without the source they cannot be verified, and refusing to load would
+        /// throw away the only copy of the paths we shipped.
+        /// </summary>
+        private static HashIndex TryLoadStandalone(string indexPath)
+        {
+            try
+            {
+                using (var fs = new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
+                using (var br = new BinaryReader(fs, Encoding.UTF8))
+                {
+                    if (br.ReadUInt32() != Magic) return null;
+                    if (br.ReadUInt32() != Version) return null;
+                    uint count = br.ReadUInt32();
+                    br.ReadInt64();
+                    br.ReadInt64();
+
+                    var map = new Dictionary<string, ulong>((int)count, StringComparer.OrdinalIgnoreCase);
+                    for (uint i = 0; i < count; i++)
+                    {
+                        ulong h = br.ReadUInt64();
+                        ushort n = br.ReadUInt16();
+                        byte[] raw = br.ReadBytes(n);
+                        if (raw.Length != n) return null;
+                        map[Encoding.UTF8.GetString(raw)] = h;
+                    }
+                    var idx = new HashIndex(map, null);
+                    idx.IndexPath = indexPath;
+                    return idx;
+                }
+            }
+            catch { return null; }
         }
 
         private static HashIndex TryLoad(string indexPath, long srcLen, long srcTicks)

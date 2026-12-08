@@ -64,17 +64,18 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; --- 主程序与运行库 -------------------------------------------------------
 Source: "{#Src}\Rose.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Src}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs; \
-    Excludes: "\injection\tools\hashes.game.txt,\base_library.zip.bak,*.py,*.pyc,*.pyo,*.pdb,*.log,*.log.old,*.bak,*.bak-*,*.orig,*.orig.exe,*.rej,*.dmp,selftest.ps1,selftest.cmd,*.cs,*.csproj,*.sln,__pycache__\*,config\*,datastore\*,logs\*,overlay\*,ltf_staging\*,*test*,RoseCslolInjector.cs"
+    Excludes: "\injection\tools\hashes.game.txt,\rose-cslol\hashes.game.txt,\rose-cslol\*.old-*,\base_library.zip.bak,*.py,*.pyc,*.pyo,*.pdb,*.log,*.log.old,*.bak,*.bak-*,*.orig,*.orig.exe,*.rej,*.dmp,selftest.ps1,selftest.cmd,*.cs,*.csproj,*.sln,__pycache__\*,config\*,datastore\*,logs\*,overlay\*,ltf_staging\*,*test*,RoseCslolInjector.cs"
 ; --- 桌面/开始菜单快捷方式用的图标已随 _internal\assets 安装 ---------------
 
 [Dirs]
 ; Rose 会在这些目录里写运行时数据
 Name: "{app}\_internal\config"; Permissions: users-modify
 Name: "{app}\_internal\datastore"; Permissions: users-modify
-; The launcher rewrites hashes.game.txt when the game patches, and it writes a
-; sidecar next to it first; without this the update fails on an account that
-; cannot write into Program Files.
+; When the game patches, the launcher downloads the hash files into this folder, then reduces
+; them to the ~6 MB sound index and deletes the text. Both steps need write access, so this
+; folder and the injector's own folder must be writable for a normal user.
 Name: "{app}\_internal\injection\tools"; Permissions: users-modify
+Name: "{app}\_internal\rose-cslol"; Permissions: users-modify
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
@@ -82,10 +83,9 @@ Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-; hashes.game.txt 只存一份（_internal\rose-cslol），给 injection\tools 建硬链接，
-; 并授予 Users 修改权限——Rose 启动时会更新这个文件。
-Filename: "cmd.exe"; Parameters: "/c if not exist ""{app}\_internal\injection\tools\hashes.game.txt"" mklink /H ""{app}\_internal\injection\tools\hashes.game.txt"" ""{app}\_internal\rose-cslol\hashes.game.txt"" & icacls ""{app}\_internal\injection\tools\hashes.game.txt"" /grant *S-1-5-32-545:M >nul"; \
-    Flags: runhidden waituntilterminated; StatusMsg: "正在准备游戏哈希表…"
+; 006: the 223 MB text table no longer ships. hashes.sfx.idx (5.9 MB) replaces it, and when the
+; game patches the launcher rebuilds that index from the freshly downloaded text and deletes the
+; text again, so no hard link has to be prepared here any more.
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; \
     Flags: nowait postinstall skipifsilent
 

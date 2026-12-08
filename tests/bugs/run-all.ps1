@@ -18,6 +18,7 @@ $probes = @(
     'probe-layouts.ps1',
     'probe-inject-timing.ps1',
     'probe-failure-logs.ps1',
+    'probe-footprint.ps1',
     'probe-package.ps1'
 )
 $outDir = Join-Path $PSScriptRoot 'out'

@@ -19,7 +19,6 @@ $ErrorActionPreference = 'Stop'
 $exe = Get-Injector
 if (-not $exe) { Write-Host 'FAIL: injector not found'; exit 1 }
 $tools = Split-Path -Parent $exe
-$wadExtract = Join-Path $tools 'wad-extract.exe'
 $logPath = Join-Path $BridgeDir 'injector.log'
 
 Write-Host 'probe: sound pairing'
@@ -87,34 +86,39 @@ foreach ($p in $pairs) {
         continue
     }
 
-    $dst = Join-Path $env:TEMP ('pair-' + $champ + '-' + $skin)
-    if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path $dst | Out-Null
-    & $wadExtract $overlay $dst | Out-Null
+    # Both entries are asked for by path. wad-extract names entries by hash once the hash
+    # table is gone, so unpacking cannot answer whether the base slot holds the skin's bank.
+    $low = $p.Name.ToLower()
+    $sfxRoot = 'assets/sounds/wwise2016/sfx/characters/' + $low + '/skins/base/'
+    $evRel = $sfxRoot + $low + '_base_sfx_events.bnk'
+    $auRel = $sfxRoot + $low + '_base_sfx_audio.bnk'
 
-    $ev = @(Get-ChildItem $dst -Recurse -File -Filter '*_base_sfx_events.bnk' -ErrorAction SilentlyContinue)
-    $au = @(Get-ChildItem $dst -Recurse -File -Filter '*_base_sfx_audio.bnk' -ErrorAction SilentlyContinue)
-    if ($ev.Count -ne 1 -or $au.Count -ne 1) {
-        Check ("{0} overlay carries one base events and one base audio bank" -f $tag) $false ("events={0} audio={1}" -f $ev.Count, $au.Count)
+    $evJ = (& $exe --wad-read $overlay $evRel 2>$null) | Select-Object -Last 1
+    $auJ = (& $exe --wad-read $overlay $auRel 2>$null) | Select-Object -Last 1
+    $evO = if ($evJ) { $evJ | ConvertFrom-Json } else { $null }
+    $auO = if ($auJ) { $auJ | ConvertFrom-Json } else { $null }
+    $evOk = ($null -ne $evO) -and $evO.ok
+    $auOk = ($null -ne $auO) -and $auO.ok
+    if (-not ($evOk -and $auOk)) {
+        Check ("{0} overlay carries one base events and one base audio bank" -f $tag) $false ("events ok={0} audio ok={1}" -f $evOk, $auOk)
         continue
     }
 
-    $check = (& $exe --pair-check $ev[0].FullName $au[0].FullName 2>$null) | ConvertFrom-Json
+    $check = (& $exe --pair-check-wad $overlay $evRel $auRel 2>$null) | Select-Object -Last 1 | ConvertFrom-Json
     $okPair = ($null -ne $check) -and ($check.state -eq 'ok') -and ($check.mediaTotal -gt 0)
     Check ("{0} overlay base pair is complete" -f $tag) $okPair ("{0}/{1} media ids" -f $check.refsHit, $check.mediaTotal)
 
     # The base audio slot must hold the skin's bank now, not the game's original one.
     # The authority for a bank's unpacked size is the game wad's own table, so ask the
-    # reader instead of the old work\game index (that index only exists for the
-    # wad-extract fallback path now).
+    # reader instead of the old work\game index.
     $wantSize = $null
     $jr = (& $exe --wad-read $p.Name $rep.audioSrcRel 2>$null) | Select-Object -Last 1
     if ($jr) {
         $o = $jr | ConvertFrom-Json
         if ($o.ok) { $wantSize = [int64]$o.raw }
     }
-    $sizeOk = ($null -ne $wantSize) -and ($au[0].Length -eq $wantSize)
-    Check ("{0} base audio is the skin bank ({1} B)" -f $tag, $wantSize) $sizeOk ("found {0} B" -f $au[0].Length)
+    $sizeOk = ($null -ne $wantSize) -and ([int64]$auO.raw -eq $wantSize)
+    Check ("{0} base audio is the skin bank ({1} B)" -f $tag, $wantSize) $sizeOk ("found {0} B" -f $auO.raw)
 
     # A cached overlay prints "overlay cache hit" instead of "paired", and that is fine: the
     # marker is what proves the pair behind the cache, and it is checked below.

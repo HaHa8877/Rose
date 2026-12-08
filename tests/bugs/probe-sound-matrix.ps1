@@ -27,7 +27,6 @@ if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) 
 $exe = Get-Injector
 if (-not $exe) { Write-Host 'FAIL: injector not found'; exit 1 }
 $tools = Split-Path -Parent $exe
-$wadExtract = Join-Path $tools 'wad-extract.exe'
 $skinsDir = Join-Path $env:LOCALAPPDATA 'Rose\skins'
 $logPath = Join-Path $BridgeDir 'injector.log'
 
@@ -108,15 +107,18 @@ foreach ($entry in $pool) {
                 Check $false ("{0}/{1} reported ok but produced no sound mod" -f $champ, $skin)
                 continue
             }
-            $dst = Join-Path $env:TEMP ('matrix-' + $champ + '-' + $skin)
-            if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
-            New-Item -ItemType Directory -Force -Path $dst | Out-Null
-            & $wadExtract $wad.FullName $dst | Out-Null
-            $sizes = @(Get-ChildItem $dst -Recurse -File | ForEach-Object { $_.Length })
+            # The sndfix wad must carry the skin's bank under the base slot. Asked for by path,
+            # because wad-extract cannot name entries now that the hash table is gone.
+            $low = ([string]$rep.champ).ToLower()
+            $auRel = 'assets/sounds/wwise2016/sfx/characters/' + $low + '/skins/base/' + $low + '_base_sfx_audio.bnk'
+            $auJ = (& $exe --wad-read $wad.FullName $auRel 2>$null) | Select-Object -Last 1
+            $auO = if ($auJ) { $auJ | ConvertFrom-Json } else { $null }
             $expected = BankSize $rep.champ $rep.audioSrcRel
-            $ok = ($null -ne $expected) -and ($sizes -contains $expected)
-            Check $ok ("{0}/{1} packed the {2} bank ({3} B, {4} file(s))" -f $champ, $skin, $rep.source, $expected, $sizes.Count)
+            $ok = ($null -ne $auO) -and $auO.ok -and ($null -ne $expected) -and ([int64]$auO.raw -eq $expected)
+            Check $ok ("{0}/{1} packed the {2} bank ({3} B)" -f $champ, $skin, $rep.source, $expected)
             if (-not $ok) { continue }
+            $infoM = (& $exe --wad-info $wad.FullName | Out-String).Trim() | ConvertFrom-Json
+            $entryCount = [int]$infoM.entries
 
             # Who carries the events bank is part of the contract (research R3: each bank
             # file is supplied by exactly one mod, so mkoverlay's conflict order never
@@ -129,21 +131,20 @@ foreach ($entry in $pool) {
             if ($mtext -match '"eventsSha":"([0-9A-Fa-f]*)') { $eventsSha = $matches[1].ToUpperInvariant() }
 
             if ($rep.source -eq 'game-skin') {
-                Check ($sizes.Count -ge 2) ("{0}/{1} wrote the events bank next to the audio" -f $champ, $skin)
+                Check ($entryCount -ge 2) ("{0}/{1} wrote the events bank next to the audio" -f $champ, $skin)
             }
             elseif ($rep.source -eq 'mod') {
-                Check ($sizes.Count -eq 1) ("{0}/{1} did not duplicate the mod's events bank" -f $champ, $skin)
+                Check ($entryCount -eq 1) ("{0}/{1} did not duplicate the mod's events bank" -f $champ, $skin)
                 $modWad = Get-ChildItem (Join-Path $BridgeDir ('work\mods\rose_' + $skin + '\WAD')) -Filter '*.wad.client' -File -ErrorAction SilentlyContinue | Select-Object -First 1
                 if ($null -eq $modWad) {
                     Check $false ("{0}/{1} skin mod is missing but the pair points at it" -f $champ, $skin)
                 } else {
-                    $mdst = Join-Path $env:TEMP ('matrix-mod-' + $champ + '-' + $skin)
-                    if (Test-Path $mdst) { Remove-Item $mdst -Recurse -Force }
-                    New-Item -ItemType Directory -Force -Path $mdst | Out-Null
-                    & $wadExtract $modWad.FullName $mdst | Out-Null
-                    $ev = Get-ChildItem $mdst -Recurse -File -Filter '*_sfx_events.bnk' | Select-Object -First 1
+                    # Read the events bank out of the mod by path and compare its digest with what
+                    # the marker recorded: that proves the shipped bank is the one being used.
+                    $evJ = (& $exe --wad-read $modWad.FullName $rep.eventsRel 2>$null) | Select-Object -Last 1
+                    $evO = if ($evJ) { $evJ | ConvertFrom-Json } else { $null }
                     $got = ''
-                    if ($null -ne $ev) { $got = (Get-FileHash $ev.FullName -Algorithm SHA256).Hash.ToUpperInvariant() }
+                    if (($null -ne $evO) -and $evO.ok) { $got = ([string]$evO.sha256).ToUpperInvariant() }
                     Check (($eventsSha.Length -gt 0) -and ($got -eq $eventsSha)) ("{0}/{1} the mod holds the events bank the marker recorded" -f $champ, $skin)
                 }
             }

@@ -17,18 +17,9 @@ New-Item -ItemType Directory -Force -Path $out | Out-Null
 
 $tools = 'D:\cslol\Rose\_internal\rose-cslol'
 $exe = Join-Path $tools 'RoseCslol.exe'
-$wadExtract = Join-Path $tools 'wad-extract.exe'
 $bridge = Join-Path $env:LOCALAPPDATA 'Rose\cslol-bridge'
 $mods = Join-Path $bridge 'work\mods'
 
-function Get-WadEntries([string]$wadPath, [string]$tag) {
-    $dst = Join-Path $env:TEMP ("probe-wad-" + $tag)
-    if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path $dst | Out-Null
-    & $wadExtract $wadPath $dst | Out-Null
-    Get-ChildItem $dst -Recurse -File |
-        ForEach-Object { $_.FullName.Substring($dst.Length).TrimStart('\', '/').Replace('\', '/') }
-}
 
 function Get-SoundWad([int]$skinId) {
     # cslol only merges a mod wad named after an existing game wad, so the audio banks
@@ -54,17 +45,20 @@ $sndfix = Get-SoundWad $SkinWithOwnAudio
 Check (Test-Path $sndfix) "sound wad built for $SkinWithOwnAudio"
 
 if (Test-Path $sndfix) {
-    $entries = Get-WadEntries $sndfix 'own'
-    $audio = $entries | Where-Object { $_ -like '*_sfx_audio.bnk' }
-    $num = $SkinWithOwnAudio % 1000
-    # 004: only the base slot is written; the skin's own bank already lives in the game
-    # wad untouched, so rewriting it would be wasted bytes.
-    $base = $audio | Where-Object { $_ -like "*/skins/base/*_base_sfx_audio.bnk" }
-    Check ($null -ne $base) 'the base audio slot is the one that gets the skin bank'
+    # The sndfix wad holds the skin's bank under the base slot. Ask for it by path: wad-extract
+    # names entries by hash once the hash table is gone, so unpacking cannot answer this.
+    $repOwn = (& $exe --sound-report $ChampWithOwnAudio $SkinWithOwnAudio | Out-String).Trim() | ConvertFrom-Json
+    $lowOwn = ([string]$repOwn.champ).ToLower()
+    $auOwn = 'assets/sounds/wwise2016/sfx/characters/' + $lowOwn + '/skins/base/' + $lowOwn + '_base_sfx_audio.bnk'
+    $infoOwn = (& $exe --wad-info $sndfix | Out-String).Trim() | ConvertFrom-Json
+    $readOwn = (& $exe --wad-read $sndfix $auOwn 2>$null) | Select-Object -Last 1
+    $ownO = if ($readOwn) { $readOwn | ConvertFrom-Json } else { $null }
+    Check (($null -ne $ownO) -and $ownO.ok) 'the base audio slot is the one that gets the skin bank' ("entries={0}" -f $infoOwn.entries)
 
-    # Every audio entry must live under a skins/<slot>/ directory, never a made-up one.
-    $bad = $audio | Where-Object { $_ -notmatch '/skins/(base|skin[0-9]+)/' }
-    Check ($null -eq $bad) "no audio entry outside a skins/ slot"
+    # 004: only the base slot is written; the skin's own bank already lives in the game wad
+    # untouched, so rewriting it would be wasted bytes. One entry, then, for a mod-provided pair.
+    $few = ($infoOwn.entries -eq 1)
+    Check $few "the sndfix wad carries only the base slot" ("{0} entr{1}" -f $infoOwn.entries, $(if ($infoOwn.entries -eq 1) { 'y' } else { 'ies' }))
 }
 
 # The champion's banks now come straight out of the wad (work\entries\<champ>), with the
@@ -108,9 +102,11 @@ if ($report2.state -eq 'untouched') {
 } else {
     Check ($null -ne $sndfix2) "an ok verdict builds a sound mod for $SkinWithoutAudio"
     if ($null -ne $sndfix2) {
-        $entries = Get-WadEntries $sndfix2 ('case2-' + $SkinWithoutAudio)
-        $base = $entries | Where-Object { $_ -like "*/skins/base/*_base_sfx_audio.bnk" }
-        Check ($null -ne $base) "the ok verdict fills the base audio slot for $SkinWithoutAudio"
+        $low2 = ([string]$report2.champ).ToLower()
+        $auRel2 = 'assets/sounds/wwise2016/sfx/characters/' + $low2 + '/skins/base/' + $low2 + '_base_sfx_audio.bnk'
+        $r2 = (& $exe --wad-read $sndfix2 $auRel2 2>$null) | Select-Object -Last 1
+        $o2 = if ($r2) { $r2 | ConvertFrom-Json } else { $null }
+        Check (($null -ne $o2) -and $o2.ok) "the ok verdict fills the base audio slot for $SkinWithoutAudio"
     }
     $marker = Join-Path $bridge ("overlay-cache\{0}\{1}\.ok" -f $ChampWithoutAudio, $SkinWithoutAudio)
     $mtext = ''
@@ -120,14 +116,15 @@ if ($report2.state -eq 'untouched') {
 
 # The oracle must reject a bank from another champion: ids never line up, so a wrong
 # provider can never be mistaken for a pair.
-if ($null -ne $sndfix2) {
-    $evBank = Get-ChildItem (Join-Path $bridge 'work\modscan-mod') -Recurse -Filter '*_sfx_events.bnk' -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -like ('*' + $SkinWithoutAudio + '*') } | Select-Object -First 1
-    $wrong = Get-ChildItem (Join-Path $bridge 'work\game\aatrox') -Recurse -Filter '*skin33_sfx_audio.bnk' -File -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -ne $evBank -and $null -ne $wrong) {
-        $neg = (& $exe --pair-check $evBank.FullName $wrong.FullName | Out-String).Trim() | ConvertFrom-Json
-        Check ($neg.state -ne 'ok') "a bank from another champion is rejected ($($neg.reason))"
-    }
+# The oracle must reject a pair that does not line up: aatrox's base events bank does not
+# address skin33's audio bank, so that question must not come back "ok". Asked inside one
+# wad, so it needs neither the hash table nor an unpacked tree.
+$neg = (& $exe --pair-check-wad 'Aatrox' `
+    'assets/sounds/wwise2016/sfx/characters/aatrox/skins/base/aatrox_base_sfx_events.bnk' `
+    'assets/sounds/wwise2016/sfx/characters/aatrox/skins/skin33/aatrox_skin33_sfx_audio.bnk' 2>$null) | Select-Object -Last 1
+if ($neg) {
+    $negO = $neg | ConvertFrom-Json
+    Check ($negO.state -ne 'ok') "a mismatched pair is rejected ($($negO.reason), $($negO.refsHit)/$($negO.mediaTotal))"
 }
 
 $report = Join-Path $out 'red-us1-sound-paths.txt'
