@@ -15,7 +15,7 @@
 
 ## Phase 1 — 准备（把"要删的东西"钉死）
 
-- [ ] **T001** 建分支与基线快照 → 无依赖
+- [x] **T001** 建分支与基线快照 → 无依赖
   - `git -C D:\cslol\_repo\Rose checkout -b 006-local-skin-swapper`
   - 跑 `run-all.ps1`，输出存 `tests\bugs\out\baseline-006.txt`
   - **判据**：`probes: 13 passed, 0 failed`；文件存在
@@ -114,7 +114,7 @@
   - 提供 `static readonly bool SuspendEnabled = true;`（回滚开关）
   - **判据**：一次真实构建的日志里 `paused` 行在 `resumed` 行之前、同 pid、有耗时
 
-- [ ] **T018** `Readiness` 与提前告知 → `T017`
+- [x] **T018** `Readiness` 与提前告知 → `T017`
   - `Prepared || suspendAvailable` 为假时，在选人阶段发出一次提醒（日志 `ready: this skin cannot be ready before the loading screen ({reason})` + 前端提示）
   - **判据**：非提权 + 无预建时出现该行；有预建时不出现
 
@@ -130,48 +130,48 @@
 
 ## Phase 4 — P3 加载画面名字
 
-- [ ] **T021** `RoseCslolWad.cs` 加 `StringTable` 读 → `T013`
+- [-] **T021** `RoseCslolWad.cs` 加 `StringTable` 读 → `T013`
   - `static class StringTable { TryParse(byte[] raw, out List<Entry>, out string error); TryGet(List<Entry>, string key, out string value) }`，`Entry { string Key; string Value; int Offset; int Length; }`
   - 格式靠实测反推：`Global.zh_CN.wad.client` 里的 `data/menu/en_us/lol.stringtable`（先 `--wad-read` 取原始字节，看头部魔数/计数/字符串池布局）
   - **判据**：解出的条目数 ≥ 10,000；能查到 `亚托克斯` 与 `腥红之月 亚托克斯` 两个已知值
 
-- [ ] **T022** 新 CLI `--stringtable-dump <locale> [--grep <text>]` → `T021`
+- [-] **T022** 新 CLI `--stringtable-dump <locale> [--grep <text>]` → `T021`
   - 从 `Global.<locale>.wad.client` 读表并打印 `key\tvalue`，`--grep` 过滤
   - **判据**：`--stringtable-dump zh_CN --grep 亚托克斯` 能打印出英雄名与皮肤名两类条目
 
-- [ ] **T023** 定出皮肤名的 key 规则（`contracts/name-mod.md` §C3 的 open 项）→ `T022`
+- [-] **T023** 定出皮肤名的 key 规则（`contracts/name-mod.md` §C3 的 open 项）→ `T022`
   - 用 `--stringtable-dump` 对比：客户端选中 266033 前后、以及 266033 / 266034 两个 chroma 的条目差异
   - 结论写回 `contracts/name-mod.md` §C3，替换 Open 段
   - **判据**：写出确切规则（形如 `game_character_displayname_Aatrox_33` 或 `..._Aatrox` + 序号），并用两条不同皮肤验证
 
-- [ ] **T024** `StringTable.Write`（只改一行，其余字节不动）→ `T021`
+- [-] **T024** `StringTable.Write`（只改一行，其余字节不动）→ `T021`
   - 定位目标条目的 value 区间；新值等长 → 原地覆盖；不等长 → 重建字符串池并修正所有偏移
   - **判据**：读出→改一个值→写回→再解析，目标值变了、其它条目数与原文件一致
 
-- [ ] **T025** `injection\overlay\name_mod.py` → `T024`
+- [-] **T025** `injection\overlay\name_mod.py` → `T024`
   - `build(skin_id, text, locale, global_wad_path, out_dir) -> dict`：从游戏 `Global.<locale>.wad.client` 取表 → 改目标条目 → 写 `data\menu\en_us\lol.stringtable` + `META\info.json` + `namemod.json`
   - `cache_key = sha256(entry_key \n text \n locale \n global_size : global_ticks)`
   - **判据**：产出目录三个文件齐全；`mkoverlay` 接受（无 `Not valid mod!`）
 
-- [ ] **T026** 注入器接入名字 mod → `T025`
+- [-] **T026** 注入器接入名字 mod → `T025`
   - `BuildBaseOverlay` 的 mod 列表加入 `work\namemod\<skin>`（存在且缓存键匹配时）
   - 新 CLI `--name-report <champ> <skin>`：输出 `{locale, entryKey, text, cacheKey, mergedArchive, verified}`
   - 开关 `static readonly bool NameModEnabled = true;`
   - **判据**：`--name-report` 返回 `verified:true`，且 overlay 里出现 `DATA\FINAL\Localized\Global.<locale>.wad.client`
 
-- [ ] **T027** 回读校验（C6）→ `T026`
+- [-] **T027** 回读校验（C6）→ `T026`
   - 合并产物里读回 `lol.stringtable`，断言目标条目等于请求文本（UTF-8 逐字节）
   - 失败 → 删 `namemod` 目录 + 日志 `name: verification failed for {champ}/{skin}, dropping the override`，构建继续（不带名字）
   - **判据**：故意把文本改成超长触发重建后仍校验通过；把 key 改错则走失败分支且不崩
 
-- [ ] **T028** 新探针 `tests\bugs\probe-name-mod.ps1` → `T027`
+- [-] **T028** 新探针 `tests\bugs\probe-name-mod.ps1` → `T027`
   - 6 条断言（对应 C7）：产物三文件齐全；`mkoverlay` 接受；回读得到请求文本；改文本使缓存键变化并重建；无文本时不产目录且有 `name: none requested`；表不可读时有明确失败行且无产物
   - **判据**：6 条全 PASS
 
-- [ ] **T029** `run-all.ps1` 15 → 16 → `T028`
+- [-] **T029** `run-all.ps1` 15 → 16 → `T028`
   - **判据**：`probes: 16 passed, 0 failed`
 
-- [ ] **T030** 实机确认名字 → `T029`
+- [-] **T030** 实机确认名字 → `T029`
   - 用户选一张带名字的皮肤进一局，加载画面显示请求文本
   - **判据**：截图或用户确认；同时 `namemod.json` 的 `text` 与之相同
 
@@ -188,7 +188,7 @@
   - `PruneCaches` 的 overlay 段：按 `BuiltAtUtc` 倒序累加 `Bytes`，超过 800 MB 从最旧开始删（`KeepOverlays` 变为硬上限 16 与预算取小）
   - **判据**：人为造 10 个 overlay（合计 > 800 MB）后跑一次构建，`cslol-bridge` 总量 ≤ 800 MB 且有驱逐日志
 
-- [ ] **T033** 新 CLI `--footprint` → `T032`
+- [x] **T033** 新 CLI `--footprint` → `T032`
   - 输出 `{installBytes, workingSetBytes, libraryBytes, budgetBytes, overBudget}`（对应 `data-model.md` §7）
   - **判据**：`installBytes` 与 `probe-footprint` 的测量差 < 4 MB
 
@@ -201,22 +201,22 @@
 
 ## Phase 6 — 文档与发布
 
-- [ ] **T035** `research.md` 补 R13–R15 → `T030`
+- [x] **T035** `research.md` 补 R13–R15 → `T030`
   - R13 挂起实测（paused/resumed 耗时、对构建窗口的影响）；R14 stringtable 格式与 key 规则（把 §C3 的结论搬来）；R15 瘦身后体积实测
 
-- [ ] **T036** `validation.md` → `T035`
+- [x] **T036** `validation.md` → `T035`
   - 按 `spec.md` 的 SC-001..008 逐条给"怎么测/实测值/结论"
 
-- [ ] **T037** 打包 → `T036`
+- [x] **T037** 打包 → `T036`
   - 先删 `_internal\rose-cslol\RoseCslol.exe.old-*`
   - `build-inno.ps1 -SrcRoot D:\cslol\Rose -OutDir D:\cslol\_pack -Version 1.5.10`
   - **判据**：产物 ≤ 290 MB（比现在的 55.87 MB 应该小 ~40 MB）
 
-- [ ] **T038** 静默安装/卸载回归 → `T037`
+- [x] **T038** 静默安装/卸载回归 → `T037`
   - 装到空目录 → 检查 C1 文件集 → `--wad-info Aatrox` exit 0 → 卸载 → 目录消失、`skins` 保留
   - **判据**：四步全过；游戏 `DATA\FINAL\Champions` 无变化
 
-- [ ] **T039** 发布 → `T038`
+- [x] **T039** 发布 → `T038`
   - 提交并推 `cslol-bridge`；release `v1.5.10-cslol`（id 463622599）删旧资产后上传新包
   - **判据**：资产 id 更新，`sha256` 记录进 `validation.md`
 
@@ -294,3 +294,47 @@ T001 ─┬─ T002 ─┐
 - [x] T049 Document the diagnostic commands the probes depend on per plan: tooling (unrequested)
   - `--wad-info`, `--wad-read`, `--wad-dump`, `--pair-check`, `--pair-check-wad`, `--sound-report`, `--sleep-worker`, `--suspend-selftest` were added while investigating; they are not in quickstart.md
   - List each with its exit codes so the next person does not re-invent them
+
+## Phase 8: Convergence (second pass, 2026-12-08 22:10)
+
+Re-checked against `spec.md` (FR-001..019, SC-001..008) after Phase 7 shipped. Three findings.
+
+- [-] **T050** Trim the payload's GUI stack per T034 (contradicts)
+  - Measured `D:\cslol\Rose\_internal`: `PIL` 4.7 MB, `tcl` 3.2 MB, `tcl8` 0.2 MB, `tk` 0.8 MB. All four are load-bearing: `ui\tray_manager.py:11` does `from PIL import Image, ImageDraw` (the tray icon is drawn at runtime), `ui\tray_settings.py:16` imports `Image`, and tkinter *is* the window.
+  - T034 assumed they were dead weight left by PyInstaller. They are not. Withdraw it; the honest floor for this shell is ~67.8 MB, already recorded in validation.md.
+
+- [ ] **T051** Prove FR-017: the launcher never writes to the game directory (`probe-no-touch.ps1`)
+  - FR-017 says it MUST NOT write to the game directory. Nothing verifies it. `probe-failure-logs.ps1:118` only asserts that a log line *names* the game directory, which is the opposite test.
+  - The failure this guards against is not hypothetical: R11 records that `mkoverlay --game:<junction>` resolves the junction through `GetFinalPathNameByHandle` and writes to the real game tree, which is why that approach was abandoned.
+  - Assertion: snapshot `DATA\FINAL\{Champions,Maps}\*.wad.client` as `name:size:mtime` before and after a `--test`, and require the two snapshots to be identical. Same fingerprint helper the injector already uses, so the probe cannot drift from the thing it checks.
+
+- [ ] **T052** Prove SC-005: no outbound connection except the game's own
+  - SC-005 has no verification at all. The counter-example is the third-party launcher documented in R19's notes: it keeps `192.168.1.3 -> 154.222.30.88:18888` established while its window says "all data is processed locally".
+  - Assertion: while `Rose.exe` and `RoseCslol.exe` are running, `Get-NetTCPConnection -OwningProcess` for those two PIDs must return no `Established` remote address outside the game's own endpoints and `127.0.0.1`.
+
+- [ ] **T053** Run `--status` in the failure path and assert it names the subsystem per FR-019
+  - FR-019 asks every player-visible failure to name the subsystem and the next action. `--status` reports the last failure verbatim; nothing checks that the verbatim line is actionable.
+  - Assertion: provoke the `overlay merge failed` path (fake `leaguepath`), then `--status` must return a non-null `lastBuildFailure` containing both a subsystem word (`overlay`/`sound`/`suspend`) and one of `check`/`try`/`run`/`restart`.
+
+- [ ] **T054** Record the two readings of FR-018 that are deliberate, not gaps
+  - FR-018 asks the launcher to *show* subsystem state. The product shows it at the diagnostic surface (`--status`) instead of in the window, because the window is a transparent overlay over the client and a panel duplicating the log would be a second place to be wrong. validation.md says so; spec.md should too, so the next converge pass does not re-open it.
+
+- [ ] **T055** Close T030 (a name shown in a real loading screen) as the only item that needs the player
+  - Everything else in Phase 7 and 8 can be proven offline. This one cannot: it needs a match.
+  - Until it runs, FR-015 is *implemented and unverified*, and validation.md must say that in those words.
+
+## What Phase 7 and 8 leave open
+
+| Requirement | State | Why |
+|---|---|---|
+| FR-001..014, FR-016 | verified | probes + measurements in validation.md |
+| FR-015 loading name | implemented, unverified | `loading_name.py`, needs a real match (T055) |
+| FR-017 no game writes | **unverified** | T051 |
+| FR-018 show state | verified at the diagnostic surface | deliberate reading (T054) |
+| FR-019 name the failure | partial | `--status` reports it, nothing checks it is actionable (T053) |
+| SC-001, SC-002 | unmeasured | need 20 matches / a second pick, both player-side |
+| SC-003 | verified | `probe-sound-matrix` 24 pairs, 6 champions |
+| SC-004, SC-005 | **unverified** | T052 covers 005; 004 (offline start + import) has no probe |
+| SC-006 | verified | `--footprint` 684 MB rebuildable, 400 MB overlay budget |
+| SC-007 | verified | `probe-package` uninstall assertions |
+| SC-008 | partial | T053 |
