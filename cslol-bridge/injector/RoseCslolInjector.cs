@@ -509,7 +509,11 @@ static class Injector
         if (skin <= 0) return "no-skin";
         string key = champ + "/" + skin;
         if (key != LastPushed) {
-            Log("push: champ={0} skin={1}", champ, skin);
+            if (DisabledByConfig()) {
+            Log("push: champ={0} skin={1} ignored (injection is disabled in config.ini)", champ, skin);
+            return "disabled";
+        }
+        Log("push: champ={0} skin={1}", champ, skin);
             LastPushed = key;
         }
         WantedKey = key;
@@ -914,8 +918,30 @@ static class Injector
     // Akali do not, with identical paths, hashes, sizes and wad format), and 006 stopped
     // merging overlays itself as well, so nothing was left that needed the repack.
 
+    // T057: config.ini's "disabled" is what the player's stop button writes, and until now nothing on
+    // this side read it. A switch the worker cannot see is not a switch.
+    static bool DisabledByConfig()
+    {
+        try {
+            string cfg = RosePaths.FindConfig(ToolsDir);
+            if (cfg == null) return false;
+            var ini = RosePaths.ReadIni(cfg);
+            string v;
+            if (!ini.TryGetValue("disabled", out v)) return false;
+            if (v == null) return false;
+            v = v.Trim();
+            return v == "1" || string.Equals(v, "true", StringComparison.OrdinalIgnoreCase);
+        } catch { return false; }
+    }
+
     static string BuildBaseOverlay(int championId, int skinId, string fantome)
-    {        string cached = CacheDir(championId, skinId, "");
+    {
+        if (DisabledByConfig()) {
+            // Say it with the reason, so --status can explain a skin that "did nothing" (FR-019).
+            Log("disabled by config.ini: not building {0}/{1}, the game keeps its own skin", championId, skinId);
+            return null;
+        }
+        string cached = CacheDir(championId, skinId, "");
         string marker = Path.Combine(cached, ".ok");
         // A patch replaces DATA/FINAL/Champions/<champ>.wad.client, and every cached
         // overlay was built from the previous one; its banks no longer match what the game

@@ -25,6 +25,8 @@ $probes = @(
     # here and passes under PowerShell 7. Run it directly; validation.md records its result.
     'probe-status-hint.ps1',
     'probe-no-touch.ps1',
+    'probe-stop-injection.ps1',
+    'probe-library-safety.ps1',
     'probe-package.ps1',
     # last on purpose: it starts and stops the app to watch its sockets
     'probe-no-egress.ps1'

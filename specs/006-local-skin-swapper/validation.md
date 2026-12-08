@@ -109,3 +109,35 @@ Before that it only collected `build failed`, which nothing writes, so `lastBuil
 console of whoever started it, and `run-all` starts a fresh one. `_common.ps1` now pins
 `[Console]::OutputEncoding` to UTF-8, which is why the same failure could not be reproduced by hand: the hand-run
 console already had the right encoding. Any probe that parses JSON containing a game path depended on this.
+
+## 2026-12-08 22:45 — Phase 9
+
+The stop button did not stop the thing that works. Before `94c3f0d` the bridge only existed while a session did,
+so killing runoverlay was the whole job; afterwards the process survived, kept its push endpoint, and rebuilt the
+overlay on the next pick. Two fixes, one probe.
+
+| Requirement | Before | Now |
+|---|---|---|
+| FR-018 one action stops all injection | `stop_injection_by_user` killed runoverlay only | `stop_injector` ends the bridge, clears `live`/`overlay`, writes `disabled =1`; `probe-stop-injection` 7/7 |
+| FR-017 the switch the worker reads | the injector never read `config.ini`'s `disabled` | `DisabledByConfig()` refuses the build and the push, and says which switch |
+| FR-009 package untouched | unit test only | `probe-library-safety` 10/10: 585,609 B package, sha `16903374F8E8` and mtime identical across a build |
+| FR-017 proxy clause | unverified | same probe: `ProxyEnable=1`, `ProxyServer=127.0.0.1:30000` unchanged |
+
+The switch had to be written in two places to mean anything: the Python side flips it, and the bridge reads it. A
+switch only one half believes in is not a switch.
+
+Suite: 20 probes, 20 passed. `probe-stop-injection` and `probe-library-safety` are new.
+
+### What this round also caught
+
+`probe-footprint` went red because the installed `Rose.exe` was still the 2026-12-06 build: its launcher re-downloaded
+the 233 MB table on every start, undoing T010. Rebuilding the packaged app from the current tree fixed it, and that
+is the reminder - changing `utils/download/hash_updater.py` changes nothing until the PyInstaller bundle is rebuilt,
+because the bundle carries a copy of the source, not a reference to it.
+
+### Still not measured
+
+- SC-007 (uninstall leaves the game byte-identical). The game tree is proven untouched during a run; the uninstaller
+  path needs an elevated install cycle that this probe suite cannot drive safely.
+- SC-006 at 50 skins. Measured at 25. The overlay budget is enforced per eviction, so the ceiling holds by
+  construction rather than by measurement.

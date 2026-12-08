@@ -415,3 +415,10 @@ class SkinInjector:
     def stop_injection_by_user(self):
         """Stop the running injection at the user's request"""
         self.process_manager.stop_injection_by_user()
+        # 94c3f0d made the bridge run from app start, so ending the session no longer stops
+        # injection: it keeps its push endpoint and rebuilds on the next pick. FR-018 asks for one
+        # action that stops all injection, so this also ends the process and drops the overlay.
+        try:
+            self.overlay_manager.stop_injector("the user asked to stop injection")
+        except Exception as exc:
+            log.warning(f"[INJECT] cslol: could not stop the bridge on the user's request: {exc}")

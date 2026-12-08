@@ -493,6 +493,55 @@ class CslolOverlayManager:
             pass
         return None
 
+    def stop_injector(self, reason: str) -> None:
+        """Stop the bridge and drop what it prepared (FR-018 / T056).
+
+        Killing the process alone is not stopping: live/ and overlay/ still point at the last skin
+        and the next pick rebuilds them. Clearing them makes "stopped" mean the game behaves as if
+        nothing had ever been applied, and flipping the config switch off keeps anything from
+        restarting the bridge behind the player's back.
+        """
+        self._stop_injector(reason)
+        self.set_disabled(True)
+        for folder in (BRIDGE_DIR / "live", BRIDGE_DIR / "overlay"):
+            # overlay is a junction into overlay-cache; rmdir the link, never the target.
+            if folder.is_symlink():
+                try:
+                    folder.unlink()
+                except OSError as exc:
+                    log.warning(f"[INJECT] cslol: could not drop {folder}: {exc}")
+                continue
+            if folder.exists():
+                try:
+                    shutil.rmtree(folder)
+                except OSError as exc:
+                    log.warning(f"[INJECT] cslol: could not drop {folder}: {exc}")
+        log.info(f"[INJECT] cslol: stopped and cleared the prepared overlay ({reason})")
+
+    def set_disabled(self, disabled: bool) -> None:
+        """Write the switch the bridge itself reads (T057).
+
+        The bridge answers "disabled" and refuses to build, so a switch that only the Python side
+        believed in would have been theatre.
+        """
+        cfg = BRIDGE_DIR.parent / "config.ini"
+        try:
+            text = cfg.read_text(encoding="utf-8", errors="surrogateescape") if cfg.exists() else ""
+            lines = text.split(nl)
+            out, seen = [], False
+            for line in lines:
+                if line.strip().lower().startswith("disabled"):
+                    out.append(f"disabled ={1 if disabled else 0}")
+                    seen = True
+                else:
+                    out.append(line)
+            if not seen:
+                out.insert(1 if out and out[0].startswith("[") else 0, f"disabled ={1 if disabled else 0}")
+            cfg.write_text(nl.join(out), encoding="utf-8", errors="surrogateescape")
+            log.info(f"[INJECT] cslol: disabled = {1 if disabled else 0}")
+        except Exception as exc:
+            log.warning(f"[INJECT] cslol: could not write the disabled switch: {exc}")
+
     def _stop_injector(self, reason: str) -> None:
         log.info(f"[INJECT] cslol: stopping the injector ({reason})")
         try:
