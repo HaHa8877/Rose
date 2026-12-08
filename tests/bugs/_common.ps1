@@ -1,5 +1,10 @@
 ﻿# Shared helpers for the 002 probes. Dot-source this file.
 $ErrorActionPreference = 'Stop'
+
+# The injector writes UTF-8 to stdout. A probe run from a fresh console inherits the OEM code page
+# (936 here), which turns "英雄联盟" into mojibake and makes every path it reads look wrong. Fixed here
+# once, because every probe parses JSON that can contain a game path.
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
 if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
 $BridgeDir = Join-Path $env:LOCALAPPDATA 'Rose\cslol-bridge'
 $InjectorCandidates = @(

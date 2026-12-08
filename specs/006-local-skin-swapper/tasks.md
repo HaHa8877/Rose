@@ -1,4 +1,4 @@
-# Tasks — 006 本地换肤器（瘦身 + 冻结 + 加载名字）
+﻿# Tasks — 006 本地换肤器（瘦身 + 冻结 + 加载名字）
 
 **输入**：`specs/006-local-skin-swapper/{spec.md, plan.md, research.md, data-model.md, contracts/}`
 **验收口径**：每个任务都要能跑出数字或探针绿。写"改了什么"不算完成。
@@ -303,23 +303,26 @@ Re-checked against `spec.md` (FR-001..019, SC-001..008) after Phase 7 shipped. T
   - Measured `D:\cslol\Rose\_internal`: `PIL` 4.7 MB, `tcl` 3.2 MB, `tcl8` 0.2 MB, `tk` 0.8 MB. All four are load-bearing: `ui\tray_manager.py:11` does `from PIL import Image, ImageDraw` (the tray icon is drawn at runtime), `ui\tray_settings.py:16` imports `Image`, and tkinter *is* the window.
   - T034 assumed they were dead weight left by PyInstaller. They are not. Withdraw it; the honest floor for this shell is ~67.8 MB, already recorded in validation.md.
 
-- [ ] **T051** Prove FR-017: the launcher never writes to the game directory (`probe-no-touch.ps1`)
+- [x] **T051** Prove FR-017: the launcher never writes to the game directory (`probe-no-touch.ps1`)
   - FR-017 says it MUST NOT write to the game directory. Nothing verifies it. `probe-failure-logs.ps1:118` only asserts that a log line *names* the game directory, which is the opposite test.
   - The failure this guards against is not hypothetical: R11 records that `mkoverlay --game:<junction>` resolves the junction through `GetFinalPathNameByHandle` and writes to the real game tree, which is why that approach was abandoned.
-  - Assertion: snapshot `DATA\FINAL\{Champions,Maps}\*.wad.client` as `name:size:mtime` before and after a `--test`, and require the two snapshots to be identical. Same fingerprint helper the injector already uses, so the probe cannot drift from the thing it checks.
+  - Assertion: snapshot `DATA\FINAL\{Champions,Maps,Localized}\*.wad.client` as `name:size:mtime` before and after a `--test`, and require the two snapshots to be identical. Same fingerprint helper the injector already uses, so the probe cannot drift from the thing it checks.
+  - Done: 7/7, 524 wads, `320b9d189421` before and after.
 
-- [ ] **T052** Prove SC-005: no outbound connection except the game's own
+- [x] **T052** Prove SC-005: no outbound connection except the game's own (`probe-no-egress.ps1`)
   - SC-005 has no verification at all. The counter-example is the third-party launcher documented in R19's notes: it keeps `192.168.1.3 -> 154.222.30.88:18888` established while its window says "all data is processed locally".
-  - Assertion: while `Rose.exe` and `RoseCslol.exe` are running, `Get-NetTCPConnection -OwningProcess` for those two PIDs must return no `Established` remote address outside the game's own endpoints and `127.0.0.1`.
+  - Assertion: while `Rose.exe` and `RoseCslol.exe` are running, `Get-NetTCPConnection -OwningProcess` for those two PIDs must return no `Established` remote address outside the game's own endpoints and `127.0.0.1`; no `Listen` on a public interface; no UDP endpoint outside loopback.
+  - Done: 6/6, 4 sockets, nothing established, nothing listening wide, 0 UDP. The injector is started by Rose and may be absent under a non-elevated shell, which the probe reports as a fact rather than a failure.
 
-- [ ] **T053** Run `--status` in the failure path and assert it names the subsystem per FR-019
+- [x] **T053** Run `--status` in the failure path and assert it names the subsystem per FR-019 (`probe-status-hint.ps1`)
   - FR-019 asks every player-visible failure to name the subsystem and the next action. `--status` reports the last failure verbatim; nothing checks that the verbatim line is actionable.
-  - Assertion: provoke the `overlay merge failed` path (fake `leaguepath`), then `--status` must return a non-null `lastBuildFailure` containing both a subsystem word (`overlay`/`sound`/`suspend`) and one of `check`/`try`/`run`/`restart`.
+  - Assertion: provoke the `overlay merge failed` path (fake `leaguepath`), then `--status` must return a non-null `lastBuildFailure` containing a subsystem word (`overlay`/`sound`/`suspend`) and a `nextStep` containing `check`/`try`/`run`/`restart`.
+  - Done: 8/8. `--status` now also collects `overlay merge failed` / `mkoverlay failed` / `overlay not produced` / `overlay build skipped`, which it never did - `lastBuildFailure` was always null before this task. `NextStepFor` maps six failure families to an action.
 
-- [ ] **T054** Record the two readings of FR-018 that are deliberate, not gaps
+- [x] **T054** Record the two readings of FR-018 that are deliberate, not gaps
   - FR-018 asks the launcher to *show* subsystem state. The product shows it at the diagnostic surface (`--status`) instead of in the window, because the window is a transparent overlay over the client and a panel duplicating the log would be a second place to be wrong. validation.md says so; spec.md should too, so the next converge pass does not re-open it.
 
-- [ ] **T055** Close T030 (a name shown in a real loading screen) as the only item that needs the player
+- [§] **T055** Close T030 (a name shown in a real loading screen) as the only item that needs the player
   - Everything else in Phase 7 and 8 can be proven offline. This one cannot: it needs a match.
   - Until it runs, FR-015 is *implemented and unverified*, and validation.md must say that in those words.
 
@@ -329,12 +332,13 @@ Re-checked against `spec.md` (FR-001..019, SC-001..008) after Phase 7 shipped. T
 |---|---|---|
 | FR-001..014, FR-016 | verified | probes + measurements in validation.md |
 | FR-015 loading name | implemented, unverified | `loading_name.py`, needs a real match (T055) |
-| FR-017 no game writes | **unverified** | T051 |
+| FR-017 no game writes | verified | `probe-no-touch` 7/7, 524 wads unchanged |
 | FR-018 show state | verified at the diagnostic surface | deliberate reading (T054) |
-| FR-019 name the failure | partial | `--status` reports it, nothing checks it is actionable (T053) |
+| FR-019 name the failure | verified | `probe-status-hint` 8/8, `nextStep` per failure family |
 | SC-001, SC-002 | unmeasured | need 20 matches / a second pick, both player-side |
 | SC-003 | verified | `probe-sound-matrix` 24 pairs, 6 champions |
-| SC-004, SC-005 | **unverified** | T052 covers 005; 004 (offline start + import) has no probe |
+| SC-004 | **unverified** | offline start + import has no probe |
+| SC-005 no egress | verified | `probe-no-egress` 6/6, 4 sockets, none remote |
 | SC-006 | verified | `--footprint` 684 MB rebuildable, 400 MB overlay budget |
 | SC-007 | verified | `probe-package` uninstall assertions |
 | SC-008 | partial | T053 |

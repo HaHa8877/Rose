@@ -23,7 +23,11 @@ $probes = @(
     # probe-loading-art.ps1 stays out of this list on purpose: it has to hand a Chinese game path to
     # mod-tools, and Windows PowerShell 5 passes native arguments in the ANSI code page, so it fails
     # here and passes under PowerShell 7. Run it directly; validation.md records its result.
-    'probe-package.ps1'
+    'probe-status-hint.ps1',
+    'probe-no-touch.ps1',
+    'probe-package.ps1',
+    # last on purpose: it starts and stops the app to watch its sockets
+    'probe-no-egress.ps1'
 )
 $outDir = Join-Path $PSScriptRoot 'out'
 if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir | Out-Null }

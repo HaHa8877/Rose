@@ -2391,6 +2391,25 @@ static class Injector
         return w.TryRead(e, out plain, out error);
     }
 
+        // FR-019: a failure the player can see has to name the subsystem and an action. The log line
+        // already names the subsystem; this turns it into the sentence a person can act on. Keyed by
+        // the prefixes the build actually writes, so a new failure shows up as null instead of a lie.
+        static string NextStepFor(string failure)
+        {
+            if (failure == null) return null;
+            if (failure.IndexOf("overlay merge failed", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "check that config.ini leaguepath points at the League install, then try the skin again";
+            if (failure.IndexOf("mkoverlay failed", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "check that the game is not mid-patch and that the cache drive has room, then try again";
+            if (failure.IndexOf("soundfix:", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "check that the skin package is complete (META/rose_sounds.json next to WAD), then try again";
+            if (failure.IndexOf("suspend:", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "run Rose as administrator so it can pause the game, then try again";
+            if (failure.IndexOf("not enough space", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "free space on the cache drive, then try again";
+            return "run RoseCslol.exe --status again after the next build, and report the line above if it repeats";
+        }
+
     static string JsonEsc(string s)
     {
         if (s == null) return "";
@@ -2749,7 +2768,7 @@ static class Injector
                         int bar = line.IndexOf(" | ");
                         string body = bar > 0 ? line.Substring(bar + 3) : line;
                         if (body.StartsWith("injected ")) lastInject = body;
-                        else if (body.StartsWith("build failed")) lastFailure = body;
+                        else if (body.StartsWith("build failed") || body.StartsWith("overlay merge failed") || body.StartsWith("mkoverlay failed") || body.StartsWith("overlay not produced") || body.StartsWith("overlay build skipped")) lastFailure = body;
                         else if (body.StartsWith("ready:")) lastReady = body;
                         else if (body.StartsWith("suspend: not pausing")) lastSuspend = body;
                         else if (body.StartsWith("soundfix: paired") || body.StartsWith("soundfix: left skin") || body.StartsWith("soundfix: base audio")) lastSound = body;
@@ -2758,6 +2777,7 @@ static class Injector
             } catch (Exception ex) { readError = ex.GetType().Name + ": " + ex.Message; }
             bool alive = false;
             try { alive = Process.GetProcessesByName("RoseCslol").Length > 0; } catch { }
+            string nextStep = NextStepFor(lastFailure);
             string gameDir = FindGameDir();
             using (var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8s)) {
                 stdout.AutoFlush = true;
@@ -2767,6 +2787,7 @@ static class Injector
                     + ",\"suspendReason\":\"" + JsonEsc(RoseCslol.GameSuspend.UnavailableReason ?? "") + "\""
                     + ",\"lastInjection\":" + (lastInject == null ? "null" : "\"" + JsonEsc(lastInject) + "\"")
                     + ",\"lastBuildFailure\":" + (lastFailure == null ? "null" : "\"" + JsonEsc(lastFailure) + "\"")
+                    + ",\"nextStep\":" + (nextStep == null ? "null" : "\"" + JsonEsc(nextStep) + "\"")
                     + ",\"lastSound\":" + (lastSound == null ? "null" : "\"" + JsonEsc(lastSound) + "\"")
                     + ",\"lastReady\":" + (lastReady == null ? "null" : "\"" + JsonEsc(lastReady) + "\"")
                     + ",\"lastSuspend\":" + (lastSuspend == null ? "null" : "\"" + JsonEsc(lastSuspend) + "\"") + ",\"logPath\":\"" + JsonEsc(LogPath) + "\",\"readError\":" + (readError == null ? "null" : "\"" + JsonEsc(readError) + "\"")

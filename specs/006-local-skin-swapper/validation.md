@@ -87,3 +87,25 @@ directory: `cmd /c rmdir "%LOCALAPPDATA%\Rose\cslol-bridge\overlay-cache"` then 
 - The pause on a real game: `probe-suspend.ps1` only exercises the refusal path, because suspending
   requires an elevated launcher. The elevated path is covered by the contract and the deadline timer,
   not by a test.
+
+## 2026-12-08 22:20 — Phase 8 closers
+
+Three requirements had no test. They have one now, and the suite is 18 probes.
+
+| Requirement | Before | Now |
+|---|---|---|
+| FR-017 never write the game directory | unverified; the only test asserted a log line *names* it | `probe-no-touch.ps1` 7/7: 524 wads, fingerprint `320b9d189421` identical before and after a real build |
+| SC-005 no egress | unverified | `probe-no-egress.ps1` 6/6: 4 sockets across both PIDs, none established off loopback, none listening wide, 0 UDP |
+| FR-019 failures name a subsystem and an action | partial: `--status` echoed the log verbatim | `probe-status-hint.ps1` 8/8: `nextStep` per failure family |
+
+`--status` gained `nextStep` and, in the same change, started collecting the four failure sentences the build
+actually writes (`overlay merge failed`, `mkoverlay failed`, `overlay not produced`, `overlay build skipped`).
+Before that it only collected `build failed`, which nothing writes, so `lastBuildFailure` was always null.
+
+### The bug that made a probe fail only inside the suite
+
+`probe-no-touch` read `D:\wegameapps\英雄联盟\Game` correctly when run on its own and read it as
+`D:\wegameapps\鑻遍泟鑱旂洘\Game` inside the suite - UTF-8 bytes decoded as code page 936. Every probe inherits the
+console of whoever started it, and `run-all` starts a fresh one. `_common.ps1` now pins
+`[Console]::OutputEncoding` to UTF-8, which is why the same failure could not be reproduced by hand: the hand-run
+console already had the right encoding. Any probe that parses JSON containing a game path depended on this.
