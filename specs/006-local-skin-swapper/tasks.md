@@ -253,3 +253,44 @@ T001 ─┬─ T002 ─┐
 6. `run-all.ps1` = **16 passed, 0 failed**。
 7. 卸载后游戏目录字节不变，`%LOCALAPPDATA%\Rose\skins` 保留。
 8. 用户实机确认：皮肤、音效、名字三项都对，且进游戏不卡。
+
+---
+
+## Phase 7: Convergence
+
+- [ ] T041 Correct research R24: the 8 bytes at offset 12 are one `u64`, not `u32 hash + u32 offset` per research R24 (contradicts)
+  - The Python module already decodes them: `injection/loadingname/loading_name.py:249` reads `struct.unpack_from("<Q", table, 8 + i*8)[0]`, and `_with_text` sorts by `e & RST_MASK` where `RST_MASK = (1 << 38) - 1`
+  - So an entry is `hash:38 | offset:26`; `_key_hash` is `_xxh3_64(key.lower()) & RST_MASK`, not FNV and not xxh32
+  - Rewrite R24 with the real layout and delete the "hash is not pinned" paragraph, which this measurement disproves
+
+- [ ] T042 Confirm the loading-name feature end to end and record it as already built per FR-015 (partial)
+  - `injection/loadingname/loading_name.py` (24,722 B) has `build()`, `_with_text`, `_champion_record`, `_with_own_record_key` (renames `game_character_displayname_` to the same-length `rose_character_displayname_` so the record keeps its length), `_client_locale` reads `LeagueClientSettings.yaml`
+  - It is wired: `injection/overlay/stage_plan.py:51` defines `LoadingNameStep`, `injection/core/injector.py:27` imports `build as build_loading_name`
+  - T021–T030 were written against "nothing implemented"; re-scope them to verification only, do not build a second implementation in C#
+
+- [ ] T043 Implement the loading-screen art the spec asks for per FR-014 (missing)
+  - `Select-String -Path injection\**\*.py -Pattern '_le|splash|banner_tx'` returns zero hits; the C# side only enumerates names (`RoseCslolBanks.LoadscreenNames`) and nothing writes the textures
+  - Needs `<champ>loadscreen_NN.tex` plus its `_le` border variant, applied through the existing mod staging path, with the same "all three or none" rule the voice work uses
+
+- [ ] T044 Emit the readiness notice per FR-006 / T018 (missing)
+  - `Select-String -Path cslol-bridge\injector\*.cs -Pattern 'Readiness|ready:'` returns zero hits, so a build that cannot finish in time stays silent
+  - Log `ready: this skin cannot be ready before the loading screen ({reason})` when no prepared overlay exists and no pause is available
+
+- [ ] T045 Withdraw T031 (merge `classic` into `skins`) per plan: footprint decision (contradicts)
+  - Measured in research R23: of 1,807 fantome files, 1,691 share a name with `skins\`, but only 3 are identical by name AND size (0.8 MB) - same name, different version
+  - `utils\core\paths.py:296` still points `classic_dir` at it, so the merge would delete 1,804 files / 639.5 MB of user assets; keep both trees and say so in the footprint contract
+
+- [ ] T046 Add `--footprint` per FR-016 / T033 (missing)
+  - One JSON line: install bytes, sound-index bytes, work bytes, live bytes, overlay-cache bytes, skin-library bytes, and the budget each is compared against, so `probe-footprint.ps1` can stop re-deriving them in PowerShell
+
+- [ ] T047 Report subsystem state and the last failure per FR-018 / FR-019 (partial)
+  - Failures do name the subsystem and the action in `injector.log`, but nothing surfaces them in the window; the front end has no status panel
+  - Minimum: one status line per subsystem (injector, overlay, sound, name) and the last failure with its remedy
+
+- [ ] T048 Write `specs\006-local-skin-swapper\validation.md` per T035 / T036 (missing)
+  - The file does not exist; T035's "R13-R15" is superseded by R19-R24, so record those instead
+  - Include the footprint table (508 -> 67.8 MB install, 2,992 -> 684 MB cache, 55.9 -> 23.3 MB package), the 15 probes, and the rollback commands
+
+- [ ] T049 Document the diagnostic commands the probes depend on per plan: tooling (unrequested)
+  - `--wad-info`, `--wad-read`, `--wad-dump`, `--pair-check`, `--pair-check-wad`, `--sound-report`, `--sleep-worker`, `--suspend-selftest` were added while investigating; they are not in quickstart.md
+  - List each with its exit codes so the next person does not re-invent them
