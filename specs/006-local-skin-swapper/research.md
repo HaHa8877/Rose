@@ -264,3 +264,43 @@ is not measured is not absent, it is just unmeasured.
 
 `probe-footprint.ps1` therefore judges `cslol-bridge\` only, and reports `skins\` + `classic\` as
 the library it is (4,685.9 MB) instead of hiding assets inside a cache budget.
+
+---
+
+## R24 — The string table is readable, its key hash is not yet pinned
+
+Measured on this install, `DATA/FINAL/Localized/Global.zh_CN.wad.client` →
+`data/menu/en_us/lol.stringtable`, **22,146,480 B**, sha256
+`1D6D82D94F54277CFC53C6C815F9BBB6A1F4B4A23A24A26524E3B2746F497E4D`, taken with the new
+`--wad-dump` command (one call, read plus decode).
+
+Layout, confirmed byte by byte:
+
+```
+0 .. 3        "RST"
+3             u8   version = 5
+4             u32  entry count            139,767
+8             u32  unknown                311,392
+12 .. 1,118,148    entries, 8 bytes each   12 + 139767*8 = 1,118,148
+1,118,148 .. EOF   string pool, UTF-8, NUL separated (22,146,480 - 1,118,148 = 21 MB of text)
+```
+
+Per entry `u32 hash`, `u32 offset`. 124,556 of the 139,767 hashes are distinct, so the table
+carries collisions or aliases - a lookup must not assume one row per key.
+
+The offsets do not point at the string itself: entry 17402 carries 6,932,431 while the text
+`兔子跳</itemName>` really starts at 6,933,211 (a 780-byte gap), and entry 1 carries 6,936,264 for
+text at 6,933,211. So an offset marks the start of a *block* that several entries share, and the
+exact string inside it needs whatever the gap encodes. Not resolved.
+
+The key hash is not pinned either. Both candidates were tried and neither matched: FNV-1a 32 over
+`game_character_displayname_Aatrox` and xxh32 seed 0 over the same key. PowerShell 5 cannot do
+unchecked 32-bit multiply (it promotes to double and throws on overflow), so these two tests were
+inconclusive rather than negative; the real comparison has to run in C# where `unchecked` exists.
+That is the next step, and it is cheap: `--stringtable-dump` prints the computed hash next to each
+candidate key, so one run settles it.
+
+Why this matters for the feature: the loading screen name is a string in this table, and the only
+way to address it is by key hash. Until the hash function is known, T024 (`StringTable.Write`)
+cannot start - writing a table with a wrong hash produces a name that never appears, which is
+worse than no name because it looks like the feature ran.

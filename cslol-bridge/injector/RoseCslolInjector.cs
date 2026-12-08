@@ -2351,6 +2351,10 @@ static class Injector
         if (!name.EndsWith(".wad.client", StringComparison.OrdinalIgnoreCase)) name += ".wad.client";
         string cand = Path.Combine(game, "DATA", "FINAL", "Champions", name);
         if (File.Exists(cand)) return cand;
+        // Localised archives live beside the champion ones, not under them: the skin name work
+        // needs Global.zh_CN.wad.client, and it is DATA/FINAL/Localized/Global.zh_CN.wad.client.
+        string loc = Path.Combine(game, "DATA", "FINAL", "Localized", name);
+        if (File.Exists(loc)) return loc;
         return cand;
     }
 
@@ -2404,7 +2408,7 @@ static class Injector
             if (!adm) Log("WARNING: not elevated - runoverlay cannot inject into the elevated game; Rose must launch this");
         } catch (Exception ex) { Log("elevation check failed: {0}", ex.Message); }
 
-        bool readOnly = args.Length > 0 && (args[0] == "--wad-info" || args[0] == "--wad-read" || args[0] == "--pair-check" || args[0] == "--pair-check-wad" || args[0] == "--sound-report" || args[0] == "--probe");
+        bool readOnly = args.Length > 0 && (args[0] == "--wad-info" || args[0] == "--wad-dump" || args[0] == "--wad-read" || args[0] == "--pair-check" || args[0] == "--pair-check-wad" || args[0] == "--sound-report" || args[0] == "--probe");
         if (!readOnly) EnsureCacheOnRoomiestDrive();
 
         if (args.Length > 0 && args[0] == "--sleep-worker") {
@@ -2659,6 +2663,46 @@ static class Injector
                     + ",\"audioSha\":\"" + (pc.AudioSha ?? "") + "\"}");
             }
             return pc.State == "ok" ? 0 : 4;
+        }
+
+        if (args.Length > 0 && args[0] == "--wad-dump") {
+            // --wad-dump <wad|champion> <relative path> <out file>
+            // The reading side had no way to hand a whole entry to something else; the stringtable
+            // work needs the raw bytes of a 15 MB entry, not a hex preview.
+            var utf8d = new UTF8Encoding(false);
+            if (args.Length < 4) {
+                using (var bad = new StreamWriter(Console.OpenStandardOutput(), utf8d))
+                    bad.WriteLine("{\"error\":\"usage: --wad-dump <wad|champion> <relative path> <out file>\"}");
+                return 2;
+            }
+            string dwPath = ResolveWadArg(args[1]);
+            string dRel = args[2].Replace('\\', '/').TrimStart('/');
+            if (dwPath == null || !File.Exists(dwPath)) {
+                using (var bad = new StreamWriter(Console.OpenStandardOutput(), utf8d))
+                    bad.WriteLine("{\"error\":\"wad not found\"}");
+                return 2;
+            }
+            var dw = RoseCslol.WadArchive.Open(dwPath);
+            if (dw == null) {
+                using (var bad = new StreamWriter(Console.OpenStandardOutput(), utf8d))
+                    bad.WriteLine("{\"error\":\"cannot parse wad\"}");
+                return 2;
+            }
+            try {
+                byte[] db; string de;
+                if (!ReadEntry(dw, dRel, out db, out de)) {
+                    using (var bad = new StreamWriter(Console.OpenStandardOutput(), utf8d))
+                        bad.WriteLine("{\"error\":\"" + JsonEsc(de ?? "missing entry") + "\"}");
+                    return 3;
+                }
+                File.WriteAllBytes(args[3], db);
+                using (var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8d)) {
+                    stdout.AutoFlush = true;
+                    stdout.WriteLine("{\"ok\":true,\"path\":\"" + JsonEsc(dRel) + "\",\"bytes\":" + db.Length
+                        + ",\"out\":\"" + JsonEsc(args[3]) + "\",\"sha256\":\"" + RoseCslol.WwiseBank.Sha256(db) + "\"}");
+                }
+                return 0;
+            } finally { dw.Close(); }
         }
 
         if (args.Length > 0 && args[0] == "--pair-check-wad") {
