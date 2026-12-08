@@ -1,4 +1,4 @@
-<#
+﻿<#
     probe-footprint.ps1 - 006 P1: the install must not carry the 223 MB hash table.
 
     The text table was, by two orders of magnitude, the largest thing we shipped: 233,920,134 B
@@ -82,9 +82,20 @@ if (Test-Path $ovDir) { Remove-Item $ovDir -Recurse -Force }
 if (Test-Path $snd) { Remove-Item $snd -Recurse -Force }
 
 & $exe --test $Champion $Skin | Out-Null
+# The suite runs other probes first, and each of them leaves an overlay behind. Prune before
+# measuring, otherwise this probe reports whatever the previous probe happened to build.
+& $exe --prune | Out-Null
 $built = Get-ChildItem $ovDir -Recurse -Filter '*.wad.client' -File -ErrorAction SilentlyContinue | Select-Object -First 1
 $builtMb = if ($built) { [math]::Round($built.Length / 1MB, 1) } else { 0 }
 Check ("{0}/{1} still builds an overlay" -f $Champion, $Skin) ($null -ne $built) ("{0} MB" -f $builtMb)
+
+# A cold build either pauses the game or tells the player it may miss the loading screen
+# (US1 + FR-006). Both are acceptable; silence is not, because the player cannot tell a slow
+# feature from a broken one.
+$recent = $null
+try { $recent = (Get-Content (Join-Path $bridge 'injector.log') -Tail 60) -join "`n" } catch { }
+$said = ($recent -match 'ready: .* may still show the old skin') -or ($recent -match 'suspend: paused pid')
+Check 'a cold build says whether it can make the loading screen' $said 'ready: or suspend: paused'
 
 $rep = (& $exe --sound-report $Champion $Skin 2>$null) | Select-Object -Last 1
 $repO = if ($rep) { $rep | ConvertFrom-Json } else { $null }

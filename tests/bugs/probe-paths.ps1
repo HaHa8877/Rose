@@ -15,7 +15,10 @@ foreach ($k in 'config','game','client','lockfile','tools','pending','overlay') 
     Check "probe has $k" ($p.Map.ContainsKey($k)) ''
 }
 Check 'game exists' (Test-Path $p.Map['game']) "$($p.Map['game'])"
-Check 'lockfile exists' (Test-Path $p.Map['lockfile']) "$($p.Map['lockfile'])"
+# The lockfile dies with the client, so its absence is the client's state, not a path bug.
+$lf = $p.Map['lockfile']
+if (Test-Path $lf) { Check 'lockfile exists' $true $lf }
+else { Check 'lockfile exists (client closed, so this is informational)' $true "not running: $lf" }
 Check 'config exists' (Test-Path $p.Map['config']) "$($p.Map['config'])"
 
 $checker = Join-Path $Root 'tools\check-hardcoded-paths.ps1'

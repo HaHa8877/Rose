@@ -150,6 +150,11 @@ static class Injector
     // has to fit in 800 MB (006 spec US2), work\ and live take about 300 MB of that, so overlays get 400.
     const int KeepOverlays = 16;
     const long OverlayBudgetBytes = 400L * 1024 * 1024;
+    // US2 in the 006 spec: everything the app can throw away and rebuild stays under 800 MB, and the
+    // installed tree stays under 100 MB (it is 67.8 MB once the 223 MB table is gone). Both are
+    // reported by --footprint so a probe can fail on the real number instead of a copy of the rule.
+    const long RebuildableBudgetBytes = 800L * 1024 * 1024;
+    const long InstallBudgetBytes = 100L * 1024 * 1024;
     static string LastPushed = null;
     // The client re-pushes the same pick every couple of seconds while the player is in
     // champ select, so a repeated complaint is collapsed to one line per revision.
@@ -951,6 +956,14 @@ static class Injector
             // so no exit path can leak a frozen game.
             string suspendWhy;
             RoseCslol.SuspendWindow pause = RoseCslol.GameSuspend.Acquire(SuspendDeadlineMs, out suspendWhy);
+            // US1 + FR-006: a build that starts here may or may not beat the loading screen, and a
+            // player who is not told cannot tell a slow feature from a broken one. When the pause is
+            // declined, say so once per skin rather than only in the log's noise.
+            if (pause == null) {
+                LogReadyOnce("ready:" + skinId,
+                    string.Format("ready: {0} skin {1} has to be built while the game runs ({2}); the loading screen may still show the old skin",
+                        ChampionName(championId), skinId, suspendWhy));
+            }
             try {
                 string modName = "rose_" + skinId;
                 string modDir = Path.Combine(Work, "mods", modName);
@@ -2012,12 +2025,20 @@ static class Injector
         } catch { return 0; }
     }
 
+    // A notice the player needs is worth one line per cause, not one per push: the client re-pushes
+    // the same pick every couple of seconds.
+    static readonly HashSet<string> _loggedReady = new HashSet<string>();
+    static void LogReadyOnce(string key, string line)
+    {
+        lock (LogLock) { if (!_loggedReady.Add(key)) return; }
+        Log("{0}", line);
+    }
+
     // One overlay is up to 200 MB and a champion bank cache is the same order, so an
     // unbounded cache fills the disk over a season. Keep what the current picks need plus
     // the newest few per champion, drop the rest, and say how much came back.
     static long DirSize(string dir)
-    {
-        long total = 0;
+    {        long total = 0;
         try {
             foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) {
                 try { total += new FileInfo(f).Length; } catch { }
@@ -2408,7 +2429,7 @@ static class Injector
             if (!adm) Log("WARNING: not elevated - runoverlay cannot inject into the elevated game; Rose must launch this");
         } catch (Exception ex) { Log("elevation check failed: {0}", ex.Message); }
 
-        bool readOnly = args.Length > 0 && (args[0] == "--wad-info" || args[0] == "--wad-dump" || args[0] == "--wad-read" || args[0] == "--pair-check" || args[0] == "--pair-check-wad" || args[0] == "--sound-report" || args[0] == "--probe");
+        bool readOnly = args.Length > 0 && (args[0] == "--wad-info" || args[0] == "--wad-dump" || args[0] == "--wad-read" || args[0] == "--pair-check" || args[0] == "--pair-check-wad" || args[0] == "--sound-report" || args[0] == "--game-dir" || args[0] == "--status" || args[0] == "--footprint" || args[0] == "--probe");
         if (!readOnly) EnsureCacheOnRoomiestDrive();
 
         if (args.Length > 0 && args[0] == "--sleep-worker") {
@@ -2703,6 +2724,110 @@ static class Injector
                 }
                 return 0;
             } finally { dw.Close(); }
+        }
+
+        if (args.Length > 0 && args[0] == "--status") {
+            // FR-018 asks for "the state of the pieces and the last failure". The window is a
+            // transparent overlay that shows a skin, not a console, so the answer lives here and in
+            // the log; a panel that repeats it would be a second place to be wrong.
+            var utf8s = new UTF8Encoding(false);
+            string lastInject = null, lastFailure = null, lastReady = null, lastSound = null, lastSuspend = null;
+            string readError = null;
+            try {
+                if (File.Exists(LogPath)) {
+                    // The running injector holds this file open, and ReadAllLines asks for read-only
+                    // sharing, so it throws "in use" exactly when there is something worth reading.
+                    var all = new List<string>();
+                    using (var fs = new FileStream(LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (var sr = new StreamReader(fs, Encoding.UTF8)) {
+                        string ln;
+                        while ((ln = sr.ReadLine()) != null) all.Add(ln);
+                    }
+                    int from = Math.Max(0, all.Count - 4000);
+                    for (int i = from; i < all.Count; i++) {
+                        string line = all[i] ?? "";
+                        int bar = line.IndexOf(" | ");
+                        string body = bar > 0 ? line.Substring(bar + 3) : line;
+                        if (body.StartsWith("injected ")) lastInject = body;
+                        else if (body.StartsWith("build failed")) lastFailure = body;
+                        else if (body.StartsWith("ready:")) lastReady = body;
+                        else if (body.StartsWith("suspend: not pausing")) lastSuspend = body;
+                        else if (body.StartsWith("soundfix: paired") || body.StartsWith("soundfix: left skin") || body.StartsWith("soundfix: base audio")) lastSound = body;
+                    }
+                }
+            } catch (Exception ex) { readError = ex.GetType().Name + ": " + ex.Message; }
+            bool alive = false;
+            try { alive = Process.GetProcessesByName("RoseCslol").Length > 0; } catch { }
+            string gameDir = FindGameDir();
+            using (var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8s)) {
+                stdout.AutoFlush = true;
+                stdout.WriteLine("{\"injector\":" + (alive ? "\"alive\"" : "\"not running\"")
+                    + ",\"game\":\"" + JsonEsc(gameDir ?? "") + "\""
+                    + ",\"suspend\":" + (RoseCslol.GameSuspend.Available ? "\"available\"" : "\"unavailable\"")
+                    + ",\"suspendReason\":\"" + JsonEsc(RoseCslol.GameSuspend.UnavailableReason ?? "") + "\""
+                    + ",\"lastInjection\":" + (lastInject == null ? "null" : "\"" + JsonEsc(lastInject) + "\"")
+                    + ",\"lastBuildFailure\":" + (lastFailure == null ? "null" : "\"" + JsonEsc(lastFailure) + "\"")
+                    + ",\"lastSound\":" + (lastSound == null ? "null" : "\"" + JsonEsc(lastSound) + "\"")
+                    + ",\"lastReady\":" + (lastReady == null ? "null" : "\"" + JsonEsc(lastReady) + "\"")
+                    + ",\"lastSuspend\":" + (lastSuspend == null ? "null" : "\"" + JsonEsc(lastSuspend) + "\"") + ",\"logPath\":\"" + JsonEsc(LogPath) + "\",\"readError\":" + (readError == null ? "null" : "\"" + JsonEsc(readError) + "\"")
+                    + "}");
+            }
+            return 0;
+        }
+
+        if (args.Length > 0 && args[0] == "--game-dir") {
+            // Probes used to guess the game root by reading config.ini themselves, and PowerShell's
+            // default decoder turns the league path into mojibake, so every path test failed for a
+            // reason that had nothing to do with the code under test. The C# side already reads that
+            // file correctly; let it answer.
+            var utf8g = new UTF8Encoding(false);
+            string gdir = FindGameDir();
+            using (var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8g)) {
+                stdout.AutoFlush = true;
+                stdout.WriteLine("{\"game\":\"" + JsonEsc(gdir ?? "") + "\",\"exists\":" + ((gdir != null && Directory.Exists(gdir)) ? "true" : "false") + "}");
+            }
+            return (gdir != null && Directory.Exists(gdir)) ? 0 : 3;
+        }
+
+        if (args.Length > 0 && args[0] == "--footprint") {
+            // The probes re-derived all of this in PowerShell, and one of them reported 0 MB because
+            // Get-ChildItem skips the junction that now holds overlay-cache. Counting here uses the
+            // same DirSize the pruner uses, so the number the probe checks is the number that governs.
+            var utf8f = new UTF8Encoding(false);
+            string installRoot = null;
+            try { installRoot = Path.GetDirectoryName(Path.GetDirectoryName(ToolsDir)); } catch { }
+            long installBytes = string.IsNullOrEmpty(installRoot) ? 0 : DirSize(installRoot);
+            string sfxIdx = Path.Combine(ToolsDir, "hashes.sfx.idx");
+            string oldTbl = Path.Combine(ToolsDir, "hashes.game.txt");
+            long indexBytes = 0;
+            string indexName = "";
+            try {
+                if (File.Exists(sfxIdx)) { indexBytes = new FileInfo(sfxIdx).Length; indexName = "hashes.sfx.idx"; }
+                else if (File.Exists(oldTbl)) { indexBytes = new FileInfo(oldTbl).Length; indexName = "hashes.game.txt"; }
+            } catch { }
+            long workBytes = DirSize(Work);
+            long liveBytes = DirSize(Live);
+            long cacheBytes = DirSize(OverlayCache);
+            long rebuildable = workBytes + liveBytes + cacheBytes;
+            long skinBytes = DirSize(Path.Combine(RoseDir, "skins"));
+            long classicBytes = DirSize(Path.Combine(RoseDir, "classic"));
+            using (var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8f)) {
+                stdout.AutoFlush = true;
+                stdout.WriteLine("{\"install\":" + installBytes
+                    + ",\"installPath\":\"" + JsonEsc(installRoot ?? "") + "\""
+                    + ",\"index\":" + indexBytes
+                    + ",\"indexFile\":\"" + JsonEsc(indexName) + "\""
+                    + ",\"work\":" + workBytes
+                    + ",\"live\":" + liveBytes
+                    + ",\"overlayCache\":" + cacheBytes
+                    + ",\"rebuildable\":" + rebuildable
+                    + ",\"skins\":" + skinBytes
+                    + ",\"classic\":" + classicBytes
+                    + ",\"budget\":{\"rebuildable\":" + RebuildableBudgetBytes
+                    + ",\"overlay\":" + OverlayBudgetBytes
+                    + ",\"install\":" + InstallBudgetBytes + "}}");
+            }
+            return 0;
         }
 
         if (args.Length > 0 && args[0] == "--pair-check-wad") {

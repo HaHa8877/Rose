@@ -1,4 +1,4 @@
-<#
+﻿<#
 004 US1: a skin only sounds right when its events bank and its audio bank are a pair -
 every media id the events bank asks for must exist in the audio bank next to it. This probe
 judges the *built overlay*, not the intention: it unpacks the champion wad the game will

@@ -1,4 +1,4 @@
-<#
+﻿<#
 003 T054: FR-012 says every failure branch leaves exactly one actionable log line.
 Until now nothing checked that - the wording was verified by reading the code only.
 

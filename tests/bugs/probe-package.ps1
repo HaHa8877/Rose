@@ -45,9 +45,12 @@ Check -Name 'no development file leaked into the payload' -Ok ($leaks.Count -eq 
 
 $hashA = Join-Path $dir '_internal\injection\tools\hashes.game.txt'
 $hashB = Join-Path $dir '_internal\rose-cslol\hashes.game.txt'
-$links = @()
-if (Test-Path $hashA) { $links = @(& fsutil hardlink list $hashA 2>$null) }
-Check -Name 'the 233 MB hash list is one file with two links' -Ok ($links.Count -eq 2) -Detail ("links={0}" -f $links.Count)
+# 006 replaced the 223 MB text table with a 6 MB index, so there is no hard link to check any more.
+# What must hold now: neither copy of the table ships, and the index does.
+Check -Name 'the 233 MB hash list does not ship' -Ok ((-not (Test-Path $hashA)) -and (-not (Test-Path $hashB))) -Detail ("copies={0}" -f ([int](Test-Path $hashA) + [int](Test-Path $hashB)))
+$idx = Join-Path $dir '_internal\rose-cslol\hashes.sfx.idx'
+$idxMb = if (Test-Path $idx) { [math]::Round((Get-Item $idx).Length / 1MB, 2) } else { 0 }
+Check -Name 'the sound index ships instead' -Ok ((Test-Path $idx) -and ($idxMb -lt 7)) -Detail ("{0} MB" -f $idxMb)
 
 $probe = Invoke-Probe $injector
 Check -Name 'the installed injector answers --probe' -Ok ($probe.Exit -eq 0 -and $probe.Lines.Count -eq 7) -Detail ("exit={0} lines={1}" -f $probe.Exit, $probe.Lines.Count)

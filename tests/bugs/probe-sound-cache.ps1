@@ -1,4 +1,4 @@
-# Sound fix probe 2 (003 T012): the audio wad must be reusable across overlay rebuilds.
+﻿# Sound fix probe 2 (003 T012): the audio wad must be reusable across overlay rebuilds.
 #
 # Red on the pre-003 injector: sndfix-cache/<skin>.wad.client existed but nothing
 # recorded which mod wad produced it, and the champion wad was re-extracted whenever the

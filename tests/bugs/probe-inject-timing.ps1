@@ -1,4 +1,4 @@
-<#
+﻿<#
 003 T044: a pick only feels instant when the overlay is already cached. This probe warms two
 skins, starts the injector's push server, then requires each subsequent pick to be applied in
 under a second (SC-003) instead of the ten-plus seconds a cold build needs.

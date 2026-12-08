@@ -1,4 +1,4 @@
-<#
+﻿<#
 003 T043: the client can be installed on any drive under any name, including Chinese names
 with spaces. This probe fabricates three layouts, points Rose's config at each one in turn,
 and requires --probe to resolve all seven paths and exit 0 - then restores the real config.
@@ -37,8 +37,8 @@ function Probe([string]$label, [string]$expectGame, [string]$expectLockfile) {
     }
     Check ($code -eq 0) ("{0}: --probe exit code 0 (got {1})" -f $label, $code)
     Check ($map.Count -ge 7) ("{0}: seven paths reported (got {1})" -f $label, $map.Count)
-    Check ($map['game'] -eq $expectGame) ("{0}: game = {1}" -f $label, $expectGame)
-    Check ($map['lockfile'] -eq $expectLockfile) ("{0}: lockfile = {1}" -f $label, $expectLockfile)
+    Check ($map['game'] -eq $expectGame) ("{0}: game = {1} (got {2})" -f $label, $expectGame, $map['game'])
+    Check ($map['lockfile'] -eq $expectLockfile) ("{0}: lockfile = {1} (got {2})" -f $label, $expectLockfile, $map['lockfile'])
     Check ($map['client'] -and $map['client'].Length -gt 0) ("{0}: client path resolved" -f $label)
 }
 

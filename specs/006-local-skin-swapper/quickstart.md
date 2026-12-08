@@ -93,12 +93,31 @@ archive must find the requested text.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\bugs\run-all.ps1
-# target: probes: 16 passed, 0 failed
+# target: probes: 15 passed, 0 failed
 ```
 
 Probes that touch the running launcher skip themselves when it cannot be stopped
 (`Clear-ToolHolders` returns false because Rose is elevated). A `SKIPPED` line is not a pass —
 re-run with the launcher closed before believing a green.
+
+## 6a. The diagnostic commands
+
+The injector grew eight read-only commands while this work was underway. Each prints one JSON line
+and none of them touch the overlay, the live folder or the caches (`readOnly` in `Main`).
+
+| Command | Answers | Exit |
+|---|---|---|
+| `--wad-info <wad\|champ>` | entry count, `tocStart`/`tocEnd`, parse cost, whether zstd loaded | 0 |
+| `--wad-read <wad\|champ> <rel>` | one entry decoded, with `via:"computed"` or `"table"`, sha and head bytes | 0 / 3 missing / 4 decode |
+| `--wad-dump <wad\|champ> <rel> <out>` | writes the raw entry to a file (stringtable is 22 MB) | 0 / 2 / 3 |
+| `--pair-check <events.bnk> <audio.bnk>` | whether an events bank addresses every media id of an audio bank | 0 / 4 |
+| `--pair-check-wad <wad\|champ> <evRel> <auRel>` | the same question about two entries inside one archive | 0 / 3 / 4 |
+| `--sound-report <champ> <skin>` | the pair verdict plus marker state without building anything | 0 ok/same / 4 untouched / 2 cannot answer |
+| `--footprint` | install, index, work, live, overlay-cache, skins, classic — each against its budget | 0 |
+| `--sleep-worker <ms> <beat>` / `--suspend-selftest <pid> <ms> <hold>` | test doubles for the pause; not for users | 0 / 3 |
+
+`<wad|champ>` takes a path, a champion name (`Aatrox`), or a language wad (`Global.zh_CN`), which is
+looked up under `DATA/FINAL/Localized`.
 
 ## 7. Package
 
@@ -132,5 +151,9 @@ Start-Process 'D:\cslol\_pack\Rose换肤版-1.5.10-setup.exe' -ArgumentList '/VE
 - `mod-tools` still rewrites map archives for some mods (LeeSin, Diana) at 8–16 s. The pause
   hides it and `TrimUnneededMapWads` prevents storage cost; the trigger is content-dependent and
   not externally observable (research R6).
-- The string-table entry key for a skin row is unresolved until P3 measures it (contract
-  `name-mod` §C3).
+- The loading screen **art** is still unimplemented (FR-014 / T043): the name is rewritten, the
+  splash and its `_le` border are not. `_le` appears nowhere in the Python tree.
+- Research R24 was written wrong the first time and corrected in `386abd2`: an entry is one `u64`
+  (`hash:38 | offset:26`), and the key hash is `xxh3_64(key.lower()) & RST_MASK`. Do not "fix" the
+  loader to match the old note.
+

@@ -1,4 +1,4 @@
-# Shared helpers for the 002 probes. Dot-source this file.
+﻿# Shared helpers for the 002 probes. Dot-source this file.
 $ErrorActionPreference = 'Stop'
 if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
 $BridgeDir = Join-Path $env:LOCALAPPDATA 'Rose\cslol-bridge'

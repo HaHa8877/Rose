@@ -1,4 +1,4 @@
-<#
+﻿<#
 Run every probe (002 regressions plus the 003 sound, layout and timing ones).
 Each probe's output is kept in out\<probe>.txt so a red run is diagnosable
 without re-running it. Exit 1 when any probe fails.
@@ -20,6 +20,7 @@ $probes = @(
     'probe-failure-logs.ps1',
     'probe-footprint.ps1',
     'probe-suspend.ps1',
+    'probe-loading-art.ps1',
     'probe-package.ps1'
 )
 $outDir = Join-Path $PSScriptRoot 'out'

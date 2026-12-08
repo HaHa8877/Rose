@@ -1,4 +1,4 @@
-<#
+﻿<#
 004 US1 (SC-001/SC-002): the sound fix has to hold across the catalogue, not just for the two
 pairs that were measured by hand. For every skin this probe asks --sound-report what the
 injector decided, builds the overlay, and then judges the product:

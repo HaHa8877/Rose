@@ -1,4 +1,4 @@
-# Sound fix probe 1 (003 T011): the audio entry must keep the game's real path.
+﻿# Sound fix probe 1 (003 T011): the audio entry must keep the game's real path.
 #
 # Red on the pre-003 injector: it flattened the champion wad into one folder and then
 # wrote every bank under a literal assets/sounds/.../skins/base/ path, so a skin that

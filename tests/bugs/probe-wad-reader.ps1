@@ -1,4 +1,4 @@
-# probe-wad-reader.ps1 — 005 的地基探针
+﻿# probe-wad-reader.ps1 — 005 的地基探针
 #
 # 验证"不解包整个 champion wad，直接按条目取"这件事成立。这是 005 全部速度
 # 收益的来源：老路径用 wad-extract 落盘 3,000+ 个文件要 11-13 秒，直读只要几毫秒。

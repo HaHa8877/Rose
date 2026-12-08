@@ -1,4 +1,4 @@
-<#
+﻿<#
 US2 probe: the loading name must be part of the overlay cache key, stale pending
 must be reported, and a missing fantome must not overwrite the current skin.
 #>

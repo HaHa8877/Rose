@@ -267,40 +267,92 @@ the library it is (4,685.9 MB) instead of hiding assets inside a cache budget.
 
 ---
 
-## R24 — The string table is readable, its key hash is not yet pinned
+## R24 — The string table: one `u64` per entry, `hash:38 | offset:26`, keyed by XXH3-64
 
-Measured on this install, `DATA/FINAL/Localized/Global.zh_CN.wad.client` →
-`data/menu/en_us/lol.stringtable`, **22,146,480 B**, sha256
-`1D6D82D94F54277CFC53C6C815F9BBB6A1F4B4A23A24A26524E3B2746F497E4D`, taken with the new
-`--wad-dump` command (one call, read plus decode).
+Corrected. The version below was measured against the module that already writes this table,
+`injection/loadingname/loading_name.py`, so it is the definition the code follows rather than a guess.
 
-Layout, confirmed byte by byte:
+`DATA/FINAL/Localized/Global.zh_CN.wad.client` → `data/menu/en_us/lol.stringtable`,
+**22,146,480 B**, sha256 `1D6D82D94F54277CFC53C6C815F9BBB6A1F4B4A23A24A26524E3B2746F497E4D`,
+taken with `--wad-dump`.
 
 ```
-0 .. 3        "RST"
+0 .. 2        "RST"
 3             u8   version = 5
-4             u32  entry count            139,767
-8             u32  unknown                311,392
-12 .. 1,118,148    entries, 8 bytes each   12 + 139767*8 = 1,118,148
-1,118,148 .. EOF   string pool, UTF-8, NUL separated (22,146,480 - 1,118,148 = 21 MB of text)
+4             u32  entry count        139,767
+8 .. 8+count*8     entries, 8 bytes each, sorted by the low 38 bits
+8+count*8 .. EOF   text pool, UTF-8, NUL separated
 ```
 
-Per entry `u32 hash`, `u32 offset`. 124,556 of the 139,767 hashes are distinct, so the table
-carries collisions or aliases - a lookup must not assume one row per key.
+`text_start = 8 + count * 8 = 1,118,144` (`_entries` returns exactly that), leaving 21,028,336 B of
+text. 124,556 of the 139,767 hashes are distinct, so the table carries collisions or aliases - a
+lookup must not assume one row per key, and `_with_text` breaks on the first match.
 
-The offsets do not point at the string itself: entry 17402 carries 6,932,431 while the text
-`兔子跳</itemName>` really starts at 6,933,211 (a 780-byte gap), and entry 1 carries 6,936,264 for
-text at 6,933,211. So an offset marks the start of a *block* that several entries share, and the
-exact string inside it needs whatever the gap encodes. Not resolved.
+Each entry is **one little-endian `u64`**, not two `u32`s:
 
-The key hash is not pinned either. Both candidates were tried and neither matched: FNV-1a 32 over
-`game_character_displayname_Aatrox` and xxh32 seed 0 over the same key. PowerShell 5 cannot do
-unchecked 32-bit multiply (it promotes to double and throws on overflow), so these two tests were
-inconclusive rather than negative; the real comparison has to run in C# where `unchecked` exists.
-That is the next step, and it is cheap: `--stringtable-dump` prints the computed hash next to each
-candidate key, so one run settles it.
+```
+bits 0..37    key hash, masked with RST_MASK = (1 << 38) - 1
+bits 38..63   offset into the text pool       (entry >> 38)
+```
 
-Why this matters for the feature: the loading screen name is a string in this table, and the only
-way to address it is by key hash. Until the hash function is known, T024 (`StringTable.Write`)
-cannot start - writing a table with a wrong hash produces a name that never appears, which is
-worse than no name because it looks like the feature ran.
+So a string lives at `text_start + (entry >> 38)` and runs to the next NUL. The 26-bit field caps the
+pool at 67,108,863 B; the current pool is 21.0 MB, so there is room but not unlimited room - a
+rewrite that appends text must keep the total under that, which `loading_name.build` does by only
+appending one record per skin.
+
+The key hash is **XXH3-64, seed 0, default secret, lower-cased, then masked**:
+
+```python
+def _key_hash(key): return _xxh3_64(key.lower().encode("utf-8")) & RST_MASK
+```
+
+`loading_name.py` carries its own XXH3-64 for inputs of 17 to 128 bytes, because every key it hashes
+is a short identifier like `game_character_displayname_Aatrox`. The wad path hash is a different
+function entirely (`xxh64`, unmasked: `mod_facts.TABLE_HASH = xxhash.xxh64_intdigest(
+b"data/menu/en_us/lol.stringtable")`).
+
+Writing follows from the same formula. `_with_text` computes `entry = key_hash | ((len(table) -
+text_start) << 38)`, replaces the matching entry in place if the key exists, otherwise appends and
+re-sorts by `e & RST_MASK`, then emits `table[:4] + pack("<I", len(entries)) + entries + table[
+text_start:] + text + b"\0"`. Offsets are relative to the text pool start and the pool is copied
+whole, so appending one string leaves every other offset where it was.
+
+Two earlier claims in this section were wrong and are withdrawn: that an entry was `u32 hash + u32
+offset` (the 780-byte "gap" I measured was an artefact of reading two halves of one `u64`), and that
+the key hash was unpinned (it was pinned in the module already, I simply had not read it). FNV-1a32
+and xxh32 were the wrong candidates; the reason both failed was not that PowerShell cannot do
+unchecked 32-bit multiply.
+
+Consequence for the plan: **the loading name is not greenfield work.** `loading_name.build`
+(24,722 B) reads the locale from `LeagueClientSettings.yaml`, rewrites the champion record, and is
+already reachable from `stages`/`stage_plan.LoadingNameStep`. T021-T030 were planned against
+"nothing exists", so they are re-scoped to verification in phase 7 rather than reimplemented in C#.
+
+## R25 — Loading-screen art needs no code: `mkoverlay` already applies a mod's textures
+
+FR-014 looked like the one feature with nothing behind it. It is actually already wired, and the
+measurement is cheap enough that writing an applier would have been dead code.
+
+Experiment: take `assets/characters/aatrox/skins/base/aatroxloadscreen.tex` out of the game wad with
+`--wad-dump` (86,252 B, sha `1dbf7c62cb78…`), plant it at
+`assets/characters/aatrox/skins/skin33/aatroxloadscreen_33.tex` and
+`.../aatroxloadscreen_33_le.tex` inside a throwaway mod, pack it with `wad-make`, then
+`mkoverlay --mods:zz_art`. In the merged `Aatrox.wad.client` (114,268,459 B) both paths answer
+86,252 B with exactly the donor's sha.
+
+So the texture path is ordinary: cslol mods replace any entry by shipping it at the game's path, and
+`mod-tools` copies it in. The `_le` border variant is not special either — same rule, same result.
+What was missing was never code, it was the knowledge that this works and a test that says so;
+`probe-loading-art.ps1` is that test (8 assertions, donates and verifies both paths).
+
+Two consequences worth keeping:
+
+- Do not build a second applier. Any future "write the splash ourselves" idea runs into the same wall
+  as the self-merge work (R21): the archive header carries a signature we cannot rebuild.
+- The name and the art are different problems with the same answer shape: the name needs a string
+  table rewrite (already in `loading_name.py`), the art needs nothing but the mod shipping the file.
+
+Side effect worth recording: the probe had to stop reading `config.ini` itself. PowerShell's default
+decoder turns the league path into mojibake (`D:\wegameapps\Ӣ������\Game`), so every `Test-Path`
+failed for a reason unrelated to the code under test. `--game-dir` was added to the injector so the
+C# side, which reads that file correctly, answers instead.

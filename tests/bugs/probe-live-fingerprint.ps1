@@ -1,4 +1,4 @@
-<#
+﻿<#
 004 R9: the live folder is what runoverlay reads, and it is only ever added to. After a game
 patch the leftover wads silently shadow the new data - wrong textures, missing sound - and
 nothing in the log says so. The fingerprint of the game's own champion wads has to be what

@@ -1,4 +1,4 @@
-# probe-suspend.ps1 - 006 T016: the pause path, proven against a stand-in process.
+﻿# probe-suspend.ps1 - 006 T016: the pause path, proven against a stand-in process.
 #
 # contracts/suspend.md C6 asks for five things. Two of them can be shown from any shell; the rest
 # need elevation, because a non-elevated launcher cannot open a handle to the elevated game either
@@ -119,5 +119,21 @@ finally {
 if (-not $elevated) {
     Write-Host '  (the pause itself needs an elevated launcher; the refusal path is the contract here)'
 }
+
+# FR-018: the pieces have to report what they are doing, and the last failure has to be nameable
+# without reading a log by hand.
+$st = $null
+try { $st = (& $exe --status 2>$null) | Select-Object -Last 1 | ConvertFrom-Json } catch { }
+$stWhere = 'no answer'
+$stGame = ''
+$stPause = ''
+if ($st) {
+    $stWhere = "injector=$($st.injector)"
+    $stGame = [string]$st.game
+    $stPause = "{0}: {1}" -f $st.suspend, $st.suspendReason
+}
+Check 'status answers with a state' ($null -ne $st) $stWhere
+Check 'status names the game root it will use' (($null -ne $st) -and ($stGame -ne '')) $stGame
+Check 'status says whether it can pause the game' (($null -ne $st) -and ($stPause -ne '')) $stPause
 
 Finish $probe $OutDir
