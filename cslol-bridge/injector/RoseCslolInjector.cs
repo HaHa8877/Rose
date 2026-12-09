@@ -1086,7 +1086,12 @@ static class Injector
                 if (mergedOk) {
                     TrimUnneededMapWads(cached, modDir);
                 } else {
-                    Log("overlay merge failed: {0}; falling back to mod-tools", mergeError);
+                    // Self-merge being off is the supported path, not a failure. Logging it as one made
+                    // --status tell the player to check leaguepath after a build that worked.
+                    if (mergeError != null && mergeError.StartsWith("self-merge disabled", StringComparison.Ordinal))
+                        Log("overlay: {0}; merging with mod-tools as usual", mergeError);
+                    else
+                        Log("overlay merge failed: {0}; falling back to mod-tools", mergeError);
                     // Running out of space used to surface as a truncated champion wad that the
                     // game then refused to mount ("Installation is corrupt"), or as a bare
                     // "not enough space on the disk" with half the maps already written.
@@ -2885,7 +2890,10 @@ static class Injector
                         string line = all[i] ?? "";
                         int bar = line.IndexOf(" | ");
                         string body = bar > 0 ? line.Substring(bar + 3) : line;
-                        if (body.StartsWith("injected ")) lastInject = body;
+                        // A failure that has since been built past is history, not state. Without this
+                        // the panel kept telling the player to check leaguepath days after a build worked.
+                        if (body.StartsWith("overlay ok:")) lastFailure = null;
+                        if (body.StartsWith("injected ")) { lastInject = body; lastFailure = null; }
                         else if (body.StartsWith("build failed") || body.StartsWith("overlay merge failed") || body.StartsWith("mkoverlay failed") || body.StartsWith("overlay not produced") || body.StartsWith("overlay build skipped")) lastFailure = body;
                         else if (body.StartsWith("ready:")) lastReady = body;
                         else if (body.StartsWith("suspend: not pausing")) lastSuspend = body;

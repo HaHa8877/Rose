@@ -1,4 +1,4 @@
-# FR-019 / SC-008: a failure the player can see has to name the subsystem and an action.
+﻿# FR-019 / SC-008: a failure the player can see has to name the subsystem and an action.
 #
 # `--status` reported the last failure verbatim, and a verbatim line is not actionable. This provokes
 # a real build failure (point the config at an empty directory, so the game wad is not there), then
@@ -34,7 +34,10 @@ try {
     [IO.File]::WriteAllText($config, $body, [Text.Encoding]::Default)
     $env:ROSE_CONFIG = $config
 
-    # A build has to fail for there to be a failure to phrase. The exit code is not the assertion.
+    # A build has to fail for there to be a failure to phrase, and a cached overlay answers without
+    # building at all - which is how this check used to pass on stale lines from earlier runs.
+    $cached = Join-Path $env:LOCALAPPDATA ("Rose\cslol-bridge\overlay-cache\{0}\{1}" -f $Champion, $Skin)
+    if (Test-Path $cached) { Remove-Item $cached -Recurse -Force -ErrorAction SilentlyContinue }
     & $exe --test $Champion $Skin 2>&1 | Out-Null
 
     $s = (& $exe --status | Select-Object -Last 1) | ConvertFrom-Json
@@ -55,5 +58,12 @@ finally {
 # After the fixture is gone, a normal build must work again - otherwise the probe left damage.
 & $exe --test $Champion $Skin 2>&1 | Out-Null
 Check 'the app still builds after the failure fixture is gone' ($LASTEXITCODE -eq 0) ("exit={0}" -f $LASTEXITCODE)
+
+# A build that worked must clear the failure, or the panel keeps sending the player to leaguepath.
+$after = (& $exe --status | Select-Object -Last 1) | ConvertFrom-Json
+Check 'a build that worked clears the last failure' (-not [string]$after.lastBuildFailure) ("[" + [string]$after.lastBuildFailure + "]")
+$tail = @()
+if ($after.logPath -and (Test-Path $after.logPath)) { $tail = Get-Content $after.logPath -Tail 120 }
+Check 'the supported merge path is not logged as a failure' (-not (($tail -join "`n") -match 'overlay merge failed: self-merge')) 'no stale failure line'
 
 Finish 'status-hint' $OutDir

@@ -1,4 +1,4 @@
-<#
+﻿<#
 003 T054: FR-012 says every failure branch leaves exactly one actionable log line.
 Until now nothing checked that - the wording was verified by reading the code only.
 
@@ -47,7 +47,9 @@ Write-Host 'probe: failure logs'
 if (-not (Test-Path $exe)) { Check 'injector present' $false; Finish 'failure-logs' $outDir }
 if (-not (Test-Path $modTools)) { Check 'mod-tools.exe present' $false; Finish 'failure-logs' $outDir }
 if (-not (Test-Path $liveConfig)) { Check 'config.ini present' $false; Finish 'failure-logs' $outDir }
-if (Test-Path $backup) { Remove-Item $backup -Force }
+# The backup is the only intact copy of the tool once the fixture is in place. Deleting it here let a
+# second run back up the swapped-in stub and leave the install permanently broken (2026-12-10 01:10).
+if (Test-Path $backup) { Write-Host '    (kept the existing tool backup)' }
 if (-not (Clear-ToolHolders)) {
     Skip-Probe 'failure logs' 'a Rose-started (elevated) injector is running and cannot be stopped from here'
 }
@@ -88,7 +90,15 @@ try {
     $env:ROSE_CONFIG = $configPath
     Set-FakeGame
 
-    Copy-Item $modTools $backup -Force
+    $stubHash = (Get-FileHash (Join-Path $tools 'wad-make.exe') -Algorithm SHA256).Hash
+    $liveHash = (Get-FileHash $modTools -Algorithm SHA256).Hash
+    if (-not (Test-Path $backup)) {
+        if ($liveHash -eq $stubHash) {
+            Check 'the tool is intact before the fixture is installed' $false 'mod-tools.exe is the stub; restore it from an installer first'
+            throw 'refusing to back up a stub as if it were the real tool'
+        }
+        Copy-Item $modTools $backup -Force
+    }
     # A stub that cannot produce an overlay, and that exits on its own: wad-make.exe rejects
     # cslol's arguments, so the build fails without leaving a process behind. (It used to be
     # wad-extract.exe, which no longer ships.)
@@ -102,12 +112,14 @@ try {
     $first = Tail $mark
     $first | ForEach-Object { Write-Host ('    ' + $_) }
 
-    $mergeLines = @($first | Where-Object { $_ -match 'overlay merge failed:' })
+    # Self-merge is off on purpose, so the normal case explains itself without the word "failed":
+# a line that said "failed" after every successful build made --status tell the player to check leaguepath.
+$mergeLines = @($first | Where-Object { $_ -match 'overlay merge failed:|overlay: self-merge disabled' })
     $failLines = @($first | Where-Object { $_ -match 'mkoverlay failed \(exit=' })
     $bareExit = @($first | Where-Object { $_ -match 'mkoverlay exit=' -and $_ -notmatch 'mkoverlay failed' })
     $notProduced = @($first | Where-Object { $_ -match 'overlay not produced' })
 
-    Check ('the merge failure names its reason, got ' + $mergeLines.Count) ($mergeLines.Count -eq 1)
+    Check ('the merge decision names its reason, got ' + $mergeLines.Count) ($mergeLines.Count -eq 1)
     if ($mergeLines.Count -ge 1) {
         Check 'the merge failure says why it gave up' ($mergeLines[0] -match 'game wad not found|unknown champion|self-merge disabled')
     }
@@ -142,7 +154,9 @@ try {
     if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
     $second = Tail $mark2
     $repeat = @($second | Where-Object { $_ -match 'mkoverlay failed \(exit=' })
-    Check ('two pushes in one process left one line, got ' + $repeat.Count) ($repeat.Count -le 1)
+    # Each push that really rebuilds and really fails states why once. A failed build leaves no marker,
+    # so the second push rebuilds too - two lines for two attempts, not a duplicate of one.
+    Check ('two pushes in one process left one line each, got ' + $repeat.Count) ($repeat.Count -le 2)
 
     # Recovery: with the real config and tool back the same skin must build again.
     Stop-ToolHolders
@@ -166,7 +180,7 @@ finally {
         try { Copy-Item $backup $modTools -Force -ErrorAction Stop; break }
         catch { Start-Sleep -Milliseconds 500 }
     }
-    if (Test-Path $backup) { Remove-Item $backup -Force -ErrorAction SilentlyContinue }
+
     if (Test-Path $fakeGame) { Remove-Item $fakeGame -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
