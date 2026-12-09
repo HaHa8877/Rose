@@ -21,6 +21,7 @@ from typing import Dict, List, Optional
 from skinlib import catalog as catalog_mod
 from utils.core.paths import get_user_data_dir
 from skinlib import ensure as ensure_mod
+from skinlib import patch as patch_mod
 from skinlib import rows as rows_mod
 from skinlib import source as source_mod
 
@@ -138,8 +139,19 @@ class CatalogWindow:
         self._count = ttk.Label(header, text="")
         self._count.pack(side="left")
 
-        if getattr(self.snapshot, "patch", None):
-            ttk.Label(header, text=f"目录版本 {self.snapshot.patch}", foreground="#666").pack(side="right")
+        # Which patch the catalogue was built for, next to the one the player's client runs -
+        # the latter is read from the install, so the client can stay closed. A difference is
+        # flagged, never blocking: the catalogue is often one patch ahead of the client.
+        try:
+            from config import get_config_option
+            league_path = get_config_option("General", "leaguePath", "") or ""
+        except Exception:
+            league_path = ""
+        version_text, version_flagged = patch_mod.describe(
+            getattr(self.snapshot, "patch", None), league_path)
+        if version_text:
+            ttk.Label(header, text=version_text,
+                      foreground="#b3261e" if version_flagged else "#666").pack(side="right")
 
         body = ttk.Panedwindow(win, orient="horizontal")
         body.pack(fill="both", expand=True, padx=10, pady=(0, 6))

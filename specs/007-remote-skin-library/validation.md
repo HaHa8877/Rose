@@ -88,5 +88,20 @@ Measured on this machine, Windows, live patch 16.23, `HaHa8877/LeagueSkinsNew` a
 | Installer | 25,228,162 B, sha256 `846269b5e7943745fa3fb2f997d6992c9a4ef3beb0b78fa0ba19e1eaae91446e` |
 | Installed footprint | `Rose.exe` 5,372,039 B; `rose-cslol` 8 files (5.99 MB index instead of the 223 MB table) |
 
-Still not proven, by choice: T022 (client-localised names), T023 (patch comparison), T024 (a machine with no
-library at all), T042 (a real match). See Phase 14 in `tasks.md` for why each one waits.
+Still not proven, by choice: T022 (client-localised names), T024 (a machine with no library at all), T042 (a
+real match). T023 was open at that point and is closed in the section below. See Phase 14 in `tasks.md`.
+## 2026-12-10 00:15 — previews stop costing a request, the header learns the client's patch
+
+| What | Number |
+|---|---|
+| Preview source | Every path tried answered 404: `darkseal-org/lol-skins`, `HaHa8877/LeagueSkins{,New}`, Alban1911, and `skins/<champ>/<skin>/<skin>.png` in the library itself. A package holds only `WAD/<Champ>.wad.client` + `META/info.json`, so there is no picture to fall back to either |
+| What the download does now | `_fetch_preview` uses a picture already on disk, otherwise returns without touching the network and says so once per champion |
+| Guard | `probe-download.ps1` swaps `http_get` for a recorder: `calls=0 ok=False lines=1` |
+| Client patch | `LeagueClient.exe` 16.23.844.8884 → `16.23`, read with `GetFileVersionInfo` from the file, no LCU call, client may be closed |
+| Header | `目录版本 16.23 · 客户端 16.23`; a difference `99.99` turns it red and appends 版本不同，皮肤可能对不上; an unreadable install says 客户端版本未知 |
+| Probes | 25 / 25 green, with 3 new assertions in `probe-download.ps1` and 4 in `probe-catalog-ui.ps1` |
+| Installer | 25,238,281 B, sha256 `b64ea0953495861482a9c1718dc7818b328c1ee48940c72d9a33ca20042970e9` |
+| Installed footprint | `Rose.exe` 5,375,801 B |
+
+T023 is closed by this pass. Still open by choice: T022 (client-localised names), T024 (a machine with no
+library at all), T042 (a real match).

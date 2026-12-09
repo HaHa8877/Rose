@@ -47,6 +47,28 @@ Finish $Probe $OutDir; exit 1 }
 Check 'the whole catalogue is listed' ($report.summary.skins -ge 1900) ("{0} skins" -f $report.summary.skins)
 Check 'every champion in it can be picked' ($report.summary.champions -ge 170) ("{0} champions" -f $report.summary.champions)
 Check 'the catalogue carries its patch' ([bool]$report.patch) ([string]$report.patch)
+
+# T023: the header must also say which patch the player's own client runs, read from the install
+# so the client can stay closed, and it must flag a difference without blocking the pick.
+$version = Invoke-Py @"
+import json
+from skinlib import patch
+league = r'D:\wegameapps\英雄联盟\LeagueClient'
+local = patch.client_patch(league)
+same = patch.describe(local[0] if local else '16.23', league)
+diff = patch.describe('99.99', league)
+unknown = patch.describe('16.23', r'Z:\no\such\install')
+print(json.dumps({'local': local[0] if local else None, 'same': same, 'diff': diff, 'unknown': unknown}))
+"@
+$pv = $null
+try { $pv = $version | ConvertFrom-Json } catch { }
+Check 'the client patch can be read from the install' ($null -ne $pv) $version
+if ($null -ne $pv) {
+    Check 'the install answers with a patch number' ($pv.local -match '^\d+\.\d+$') ([string]$pv.local)
+    Check 'an equal patch is shown without a warning' (($pv.same[1] -eq $false) -and ($pv.same[0] -match '客户端')) ($pv.same -join ' | ')
+    Check 'a different patch is flagged' (($pv.diff[1] -eq $true) -and ($pv.diff[0] -match '版本不同')) ($pv.diff -join ' | ')
+    Check 'an unreadable install says so instead of guessing' (($pv.unknown[1] -eq $false) -and ($pv.unknown[0] -match '未知')) ($pv.unknown -join ' | ')
+}
 Check 'champions are sorted for the left-hand list' ($report.champions[0].champion -le $report.champions[1].champion) ("{0} then {1}" -f $report.champions[0].champion, $report.champions[1].champion)
 
 $search = Invoke-Py @"

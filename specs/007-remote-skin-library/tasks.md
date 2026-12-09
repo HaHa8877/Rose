@@ -39,7 +39,7 @@
 - [x] **T020** 未下载条目点「下载」即起线程调 `ensure_skin`，行内显示 `排队…/下载中…/已下载`，失败把 `detail`（含 `failureKind`）写在状态行；再点一次即重试。**没有**单独的"重试"按钮，重试就是再按一次下载。
 - [x] **T021** 每个 chroma / form 都是一行可点子行（`variant_items` → Treeview 子节点），点「下载」只下那一个包；`rows.full_skin_id` 把目录的短号换成游戏的 `champ*1000+n`，包落在 `skins\<champ>\<full>\<full>.fantome`（= 注入器读的路径）。实测 `131/131066` 下载 344,954 B / 1,322 ms，`--test 131 131066` 1,187 ms → `overlay-cache\131\131066`，135.2 MB、零地图。
 - [~] **T022** 主标题已是 catalog 显示名（`General Wukong`）。LCU 中文副标题没接——它要连客户端 LCU，窗口目前不依赖客户端运行。两者都缺时显示空而不是 id（`build_rows` 跳过映射不到 game id 的英雄）。
-- [~] **T023** 顶部显示 `目录版本 16.23`，但没做"与本地游戏 patch 不一致"的比对与可关闭提示；需要读游戏 patch 才能比。
+- [x] **T023** 顶部同时显示 `目录版本 16.23 · 客户端 16.23`；客户端那一半从安装目录的 `LeagueClient.exe` 版本资源读（`skinlib/patch.py`，`GetFileVersionInfo`，不需要客户端在线），版本不同则标红写"（版本不同，皮肤可能对不上）"，只提示不拦截（目录常常领先一个版本）。读不到就写"客户端版本未知"，不猜。`probe-catalog-ui.ps1` 四条断言守住 same/diff/unknown 三种措辞。
 - [!] **T024** 冷机验证：需要真机删掉 `skins` 与 `classic` 再走一遍（这是用户侧动作，不要替他删库）。
 
 ## Phase 4: P4 删本地扫描（本阶段是"删除"，要留回滚门闩）
@@ -193,9 +193,11 @@ Still open, and deliberately so:
   window would then show one language or the other depending on whether the client is up. Deferred: a wrong
   name is worse than a consistent English one, and this is the only place in 007 that would make the UI
   behave differently with the client closed.
-- **T023 — patch mismatch is displayed, never compared.** The header shows `目录版本 16.23`; nothing compares
-  it to the installed client's patch. Doing it needs the client's version and a decision about what to say
-  when they differ (the catalogue is one patch ahead often enough that a hard warning would cry wolf).
+- **T023 — closed on 2026-12-10.** The header now reads `目录版本 16.23 · 客户端 16.23`. The client half comes
+  from the version resource of `LeagueClient.exe` inside the install (`skinlib/patch.py`), so it works with
+  the client closed and needs no LCU call; a difference turns the line red and appends 版本不同，皮肤可能对不上,
+  and an unreadable install says 客户端版本未知 instead of guessing. It informs and never blocks, because the
+  catalogue is one patch ahead often enough that stopping the pick would be wrong.
 - **T024 — cold machine.** Confirming "first launch on a machine with no `%LOCALAPPDATA%\Rose\skins`" means
   deleting the player's library. That is the player's call, not mine.
 - **T042 — a real match.** Same reason: only the player can sit in a game.
