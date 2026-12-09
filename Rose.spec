@@ -355,6 +355,9 @@ hiddenimports = [
     'skinlib.downloader',
     'skinlib.ensure',
     'skinlib.source',
+    'skinlib.rows',
+    'skinlib.catalog_paths',
+    'ui.catalog_window',
 ]
 
 # Exclusions - modules we don't need (reduces size and build time)

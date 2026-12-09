@@ -64,3 +64,13 @@ Measured on this machine, Windows, live patch 16.23, `HaHa8877/LeagueSkinsNew` a
   user asked for "not bloated", so it needs a decision rather than a guess.
 * T030 (offer to delete `classic`) and T031 (fake 1,000 packages) are deferred: the first needs a
   UI, the second needs a cold machine to be meaningful.
+
+### 2026-12-09 23:34 — the catalogue is visible
+
+| 项目 | 结果 |
+|---|---|
+| 目录 → 行 | 1,967 皮肤 / 173 英雄，同一份快照，无磁盘扫描 |
+| 搜索 | `wukong` → 9 条，`General Wukong` 标记 `downloaded: true` |
+| 窗口 | `ui\catalog_window.py` 可导入、可打开（托盘 `Skin Library`） |
+| 探针 | `probe-catalog-ui.ps1` 14/14；`run-all.ps1` **24 passed, 0 failed** |
+| 仍未做 | 变体可选下载、LCU 中文副标题、patch 比对提示、冷机验证 |

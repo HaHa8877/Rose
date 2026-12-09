@@ -325,11 +325,40 @@ class TrayManager:
             log.error(f"Failed to open logs folder: {e}")
             self._notify_diagnostics("Could not open the logs folder. Check folder permissions.")
 
+    def _on_open_catalog(self, icon, item):
+        """Open the skin catalogue window.
+
+        The window owns its own Tk loop, so it cannot run on the tray's thread: that would
+        freeze the menu until the window closes. It gets a thread of its own and is hidden
+        until the user closes it.
+        """
+        try:
+            import threading
+            threading.Thread(target=self._show_catalog_window, daemon=True).start()
+        except Exception as e:
+            log.error(f"Failed to open the skin catalogue: {e}")
+
+    def _show_catalog_window(self):
+        try:
+            from skinlib.catalog_paths import find_champions_json
+            from skinlib.catalog_paths import find_skins_root
+            from ui.catalog_window import CatalogWindow
+
+            champions_json = find_champions_json()
+            if not champions_json:
+                log.error("Cannot open the skin catalogue: rose-cslol\\champions.json was not found")
+                return
+            window = CatalogWindow(champions_json, str(find_skins_root()), log=log)
+            window.open()
+        except Exception:
+            log.exception("The skin catalogue window failed")
+
     def _create_menu(self) -> pystray.Menu:
         """Create the context menu for the tray icon"""
         return pystray.Menu(
             pystray.MenuItem(f"Rose v{APP_VERSION}", None, enabled=False),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Skin Library", self._on_open_catalog),
             pystray.MenuItem("Open Mods Folder", self._on_open_mods),
             pystray.MenuItem(
                 lambda item: "Diagnosing Rose startup..." if self._diagnostics_lock.locked() else "Diagnose Rose startup",

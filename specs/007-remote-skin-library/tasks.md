@@ -35,12 +35,12 @@
 
 ## Phase 3: P3 UI 接线
 
-- [!] **T019** `ui\handlers\skin_display_handler.py`：列表数据源换成 `catalog`；每个条目带 `downloaded`（`os.path.exists`）与 `kind`。
-- [!] **T020** 未下载条目的交互：点击即入队下载，显示进度与 `failureKind` 文案；失败给"重试"。
-- [!] **T021** chroma/form 面板：`ui\chroma\panel.py` 的数据来自 `chromaPackages`/`formPackages`；选中变体时下载对应子包。
-- [!] **T022** 名字显示：主标题用 catalog 显示名，LCU 中文名作为副标题（R6）；两者都缺时不得显示纯 id。
-- [!] **T023** 版本提示：`patchMismatch` 时顶部一条可关闭提示，不阻塞（FR-008）。
-- [!] **T024** 冷机验证：删掉 `skins` 与 `classic` 整棵树，启动 → 浏览 → 下载 1 个 → 注入，全程无"皮肤库缺失"报错。
+- [x] **T019**（做法改了）原计划改 `ui\handlers\skin_display_handler.py`，实测那 283 行是被客户端点击事件驱动的回调，不是列表数据源（客户端自己画皮肤网格，桥插件只有 5.7 KB，塞不进条目）。改为自建窗口：`skinlib\rows.py` 提供 `SkinRow`/`build_rows`/`search`/`champions`，`ui\catalog_window.py` 画列表，托盘 `Skin Library` 打开。
+- [x] **T020** 未下载条目点「下载」即起线程调 `ensure_skin`，行内显示 `排队…/下载中…/已下载`，失败把 `detail`（含 `failureKind`）写在状态行；再点一次即重试。**没有**单独的"重试"按钮，重试就是再按一次下载。
+- [~] **T021** 变体只显示数量（`变体` 列），不能单独选一个 chroma 下载。`ensure_skin(131, 131066)` 已实测能下子包（344,954 B / 4,377 ms），窗口还没把它做成可点行。
+- [~] **T022** 主标题已是 catalog 显示名（`General Wukong`）。LCU 中文副标题没接——它要连客户端 LCU，窗口目前不依赖客户端运行。两者都缺时显示空而不是 id（`build_rows` 跳过映射不到 game id 的英雄）。
+- [~] **T023** 顶部显示 `目录版本 16.23`，但没做"与本地游戏 patch 不一致"的比对与可关闭提示；需要读游戏 patch 才能比。
+- [!] **T024** 冷机验证：需要真机删掉 `skins` 与 `classic` 再走一遍（这是用户侧动作，不要替他删库）。
 
 ## Phase 4: P4 删本地扫描（本阶段是"删除"，要留回滚门闩）
 
@@ -157,3 +157,21 @@ Parsed 9,801 (1,967 skins + 7,112 chromas + 722 forms) against the README's 9,83
 `skinlib/cache.py` defaults to a 1.5 GB budget and evicts, while the spec never asked for
 eviction. It is needed on disks that cannot hold 11 GB of packages, but the spec should say so
 instead of the code deciding silently.
+
+## Phase 13: The browser exists (2026-12-09 23:34)
+
+T043 (converge) said the catalogue was invisible. It is visible now, but not where the plan
+said it would be.
+
+- **Why not the client's skin list.** `ui\handlers\skin_display_handler.py` is a callback
+  driven by the client's own clicks (283 lines, no list of anything), and the bridge plugin the
+  client loads is 5,741 B of thin shim. The client draws its own grid; there is nowhere to put a
+  remote entry. So the browser is a window of ours.
+- **What a row costs.** `skinlib\rows.py` is pure logic and answers one catalogue pass in the
+  same 20 ms band as parsing: 1,967 rows, 173 champions, 1 downloaded, on the live snapshot.
+- **What the probe proves.** `tests\bugs\probe-catalog-ui.ps1` (14 checks, no display needed):
+  the row builder runs, the whole catalogue is listed, search finds `General Wukong`, a package
+  on disk is marked downloaded, the window module imports, and the tray offers the entry.
+  `run-all.ps1` is at **24 probes, all green**.
+- **What is still thin.** Variants are counted, not selectable (T021); no LCU Chinese subtitle
+  (T022); the patch is displayed but never compared (T023); the cold machine run is T024.
