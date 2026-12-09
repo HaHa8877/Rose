@@ -25,6 +25,9 @@ class SkinRow:
     downloaded: bool
     variants: int          # chromas + forms, for the "12 variants" hint
     is_default: bool
+    # (variantId, name) for every chroma and form, so the window can offer them one by one
+    # instead of only telling the player how many there are.
+    variant_items: tuple = ()
 
     def to_json(self) -> dict:
         return {
@@ -35,12 +38,28 @@ class SkinRow:
             "downloaded": self.downloaded,
             "variants": self.variants,
             "isDefault": self.is_default,
+            "variantItems": [[vid, vname] for vid, vname in self.variant_items],
         }
 
 
-def _downloaded(skins_root: str, champion_id: int, skin_id: int) -> bool:
-    path = os.path.join(skins_root, str(champion_id), str(skin_id), f"{skin_id}.fantome")
+def full_skin_id(champion_id: int, skin_number: int) -> int:
+    """The id the game uses: ``champId * 1000 + skinNumber`` (a chroma's number is its own).
+
+    The catalogue keys skins by that short number because that is how the game files name them;
+    everything on disk, in the injector and in the client uses the full id.
+    """
+    return int(champion_id) * 1000 + int(skin_number)
+
+
+def _downloaded(skins_root: str, champion_id: int, skin_number: int) -> bool:
+    full = full_skin_id(champion_id, skin_number)
+    path = os.path.join(skins_root, str(champion_id), str(full), f"{full}.fantome")
     return os.path.isfile(path)
+
+
+def is_downloaded(skins_root: str, champion_id: int, skin_number: int) -> bool:
+    """Whether this exact package (a skin or one of its chromas) is already on disk."""
+    return _downloaded(skins_root, champion_id, skin_number)
 
 
 def build_rows(snapshot: CatalogSnapshot, skins_root: str,
@@ -61,14 +80,19 @@ def build_rows(snapshot: CatalogSnapshot, skins_root: str,
             continue
         for skin_id in sorted(entry.skins):
             skin = entry.skins[skin_id]
+            items = tuple(
+                (v.variant_id, v.name)
+                for v in list(skin.chromas) + list(skin.forms)
+            )
             rows.append(SkinRow(
                 champion_id=champion_id,
                 champion_key=key,
                 skin_id=skin_id,
                 name=skin.name,
                 downloaded=_downloaded(skins_root, champion_id, skin_id),
-                variants=len(skin.chromas) + len(skin.forms),
+                variants=len(items),
                 is_default=skin.is_default,
+                variant_items=items,
             ))
     return rows
 

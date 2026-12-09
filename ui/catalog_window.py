@@ -24,6 +24,15 @@ from skinlib import ensure as ensure_mod
 from skinlib import rows as rows_mod
 from skinlib import source as source_mod
 
+
+def skin_iid(skin_id: int) -> str:
+    """Tree ids carry their kind, because a chroma id and a skin id can both be numbers."""
+    return f"s{int(skin_id)}"
+
+
+def variant_iid(variant_id: int) -> str:
+    return f"v{int(variant_id)}"
+
 LOG_PREFIX = "[SKINLIB]"
 
 
@@ -177,26 +186,38 @@ class CatalogWindow:
                 if not needle or needle in r.name.lower()]
         for r in mine:
             state = self._progress.get(r.skin_id) or ("已下载" if r.downloaded else "")
-            self._skins.insert("", "end", iid=str(r.skin_id),
-                               values=(r.name, r.skin_id, r.variants or "", state))
+            parent = self._skins.insert("", "end", iid=skin_iid(r.skin_id),
+                                        values=(r.name, r.skin_id, r.variants or "", state),
+                                        open=False)
+            for variant_id, variant_name in r.variant_items:
+                done = rows_mod.is_downloaded(self.skins_root, r.champion_id, variant_id)
+                vstate = self._progress.get(variant_id) or ("已下载" if done else "")
+                self._skins.insert(parent, "end", iid=variant_iid(variant_id),
+                                   values=(f"    {variant_name}", variant_id, "", vstate))
         total = rows_mod.summary(self.rows)
         self._count.config(text=f"{total['downloaded']}/{total['skins']} 已下载")
         self._update_action()
 
     def _selected_row(self):
+        """The skin row under the cursor, plus the variant id when a child row is picked."""
         sel = self._skins.selection()
         if not sel:
-            return None
-        skin_id = int(sel[0])
+            return None, None
+        iid = sel[0]
+        wanted = int(iid[1:])
         for r in self._by_champion.get(self._current_champion or 0, []):
-            if r.skin_id == skin_id:
-                return r
-        return None
+            if iid.startswith("s") and r.skin_id == wanted:
+                return r, None
+            if iid.startswith("v"):
+                for variant_id, _name in r.variant_items:
+                    if variant_id == wanted:
+                        return r, variant_id
+        return None, None
 
     def _update_action(self) -> None:
         if self._window is None:
             return
-        row = self._selected_row()
+        row, variant_id = self._selected_row()
         if row is None:
             self._action.config(text="下载", state="disabled")
             self._status.config(text="选一个皮肤")
@@ -205,54 +226,73 @@ class CatalogWindow:
             self._action.config(text="下载中…", state="disabled")
             return
         self._action.config(state="normal")
-        if row.downloaded:
+        label = self._label(row, variant_id)
+        done = row.downloaded if variant_id is None else rows_mod.is_downloaded(
+            self.skins_root, row.champion_id, variant_id)
+        if done:
             self._action.config(text="使用")
-            self._status.config(text=f"{row.name} 已在本地；在选人界面选中它即可注入")
+            self._status.config(text=f"{label} 已在本地；在选人界面选中它即可注入")
         else:
             self._action.config(text="下载")
-            self._status.config(text=f"{row.name} 还没下载")
+            self._status.config(text=f"{label} 还没下载")
 
     # ---------------------------------------------------------------- action
     def _on_use_or_download(self) -> None:
-        row = self._selected_row()
+        row, variant_id = self._selected_row()
         if row is None or self._busy:
             return
-        if row.downloaded:
-            self._status.config(text=f"{row.name} 已在本地；在选人界面选中它即可注入")
+        target = row.skin_id if variant_id is None else variant_id
+        done = row.downloaded if variant_id is None else rows_mod.is_downloaded(
+            self.skins_root, row.champion_id, variant_id)
+        if done:
+            self._status.config(text=f"{self._label(row, variant_id)} 已在本地；在选人界面选中它即可注入")
             return
         self._busy = True
-        self._progress[row.skin_id] = "排队…"
+        self._progress[target] = "排队…"
         self._refresh_skins()
-        threading.Thread(target=self._download_worker, args=(row,), daemon=True).start()
+        threading.Thread(target=self._download_worker, args=(row, variant_id), daemon=True).start()
 
-    def _download_worker(self, row) -> None:
+    @staticmethod
+    def _label(row, variant_id) -> str:
+        if variant_id is None:
+            return row.name
+        for vid, name in row.variant_items:
+            if vid == variant_id:
+                return f"{row.name} · {name}"
+        return f"{row.name} · {variant_id}"
+
+    def _download_worker(self, row, variant_id) -> None:
+        number = row.skin_id if variant_id is None else variant_id
+        target = rows_mod.full_skin_id(row.champion_id, number)
         catalogue = ensure_mod.load_catalogue(self.champions_json, log=self.log)
         if catalogue is None:
-            self._finish(row, None, "目录不可用")
+            self._finish(row, variant_id, None, "目录不可用")
             return
-        self._progress[row.skin_id] = "下载中…"
-        result = ensure_mod.ensure_skin(row.champion_id, row.skin_id, self.skins_root,
+        self._progress[number] = "下载中…"
+        result = ensure_mod.ensure_skin(row.champion_id, target, self.skins_root,
                                        catalogue, log=self.log)
-        _log(self.log, f"window download {row.skin_id}: {result.state} {result.detail or ''}".strip())
-        self._finish(row, result, result.detail or result.failure_kind)
+        _log(self.log, f"window download {target}: {result.state} {result.detail or ''}".strip())
+        self._finish(row, variant_id, result, result.detail or result.failure_kind)
 
-    def _finish(self, row, result, detail) -> None:
+    def _finish(self, row, variant_id, result, detail) -> None:
         if self._window is None:
             return
+        target = row.skin_id if variant_id is None else variant_id
         def apply():
             self._busy = False
-            self._progress.pop(row.skin_id, None)
+            self._progress.pop(target, None)
             if result is not None and result.ok:
                 row_ok = rows_mod.SkinRow(row.champion_id, row.champion_key, row.skin_id, row.name,
-                                          True, row.variants, row.is_default)
+                                          row.downloaded or variant_id is None, row.variants,
+                                          row.is_default, row.variant_items)
                 self.rows = [row_ok if (r.champion_id, r.skin_id) == (row.champion_id, row.skin_id) else r
                              for r in self.rows]
                 self._by_champion[self._current_champion] = [
                     row_ok if (r.champion_id, r.skin_id) == (row.champion_id, row.skin_id) else r
                     for r in self._by_champion.get(self._current_champion, [])]
-                self._status.config(text=f"{row.name} 下载好了；在选人界面选中它即可注入")
+                self._status.config(text=f"{self._label(row, variant_id)} 下载好了；在选人界面选中它即可注入")
             else:
-                self._status.config(text=f"{row.name} 下载失败：{detail or '未知原因'}")
+                self._status.config(text=f"{self._label(row, variant_id)} 下载失败：{detail or '未知原因'}")
             self._fill_champions_keep_selection()
             self._refresh_skins()
         try:

@@ -80,5 +80,39 @@ Check 'the tray opens it on a thread, not on the menu thread' ($tray -match 'thr
 $resolved = Invoke-Py "from skinlib.catalog_paths import find_champions_json; print(find_champions_json() or 'none')"
 Check 'the window can find the champion table' ($resolved -ne 'none' -and (Test-Path $resolved)) $resolved
 
+# A chroma is its own package with its own full id (131066), not a decoration of 131064.
+$variants = Invoke-Py @"
+import json, os
+from skinlib import rows, catalog, catalog_paths
+ids = catalog.load_champion_ids(catalog_paths.find_champions_json())
+data = open(os.path.join(os.environ['LOCALAPPDATA'], 'Rose', 'cache', 'catalog', 'catalog-skins.json'), 'rb').read()
+snap = catalog.parse_index(data, champion_ids=ids)
+r = rows.build_rows(snap, str(catalog_paths.find_skins_root()), ids)
+d = [x for x in r if x.champion_key == 'Diana' and x.skin_id == 64][0]
+print(json.dumps({'variants': d.variants, 'items': [list(i) for i in d.variant_items][:3],
+                  'full_chroma': rows.full_skin_id(131, 66), 'full_skin': rows.full_skin_id(131, 64)}))
+"@
+$v = $null
+try { $v = $variants | ConvertFrom-Json } catch { }
+Check 'a skin lists its chromas' ($null -ne $v -and $v.variants -ge 1) ("{0} variant(s)" -f $v.variants)
+Check 'the chroma rows carry an id and a name' ($null -ne $v -and $v.items[0][1] -eq 'Ruby') ("{0}" -f ($v.items[0] -join '/'))
+Check 'the game id of a chroma is champ*1000+chroma' ($v.full_chroma -eq 131066) ([string]$v.full_chroma)
+
+# The downloaded check has to look where the injector looks: the full id, not the short one.
+$scratch = Join-Path $env:TEMP ('catalog-ui-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force -Path (Join-Path $scratch '131\131066') | Out-Null
+Set-Content -Path (Join-Path $scratch '131\131066\131066.fantome') -Value 'x' -NoNewline
+$look = Invoke-Py @"
+import json
+from skinlib import rows
+root = r'$scratch'
+print(json.dumps({'chroma': rows.is_downloaded(root, 131, 66), 'parent': rows.is_downloaded(root, 131, 64)}))
+"@
+$l = $null
+try { $l = $look | ConvertFrom-Json } catch { }
+Check 'a package is looked for under its full id' ($null -ne $l -and $l.chroma -eq $true) $look
+Check 'a chroma is not mistaken for its parent skin' ($null -ne $l -and $l.parent -eq $false) ("parent={0}" -f $l.parent)
+Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue
+
 Pop-Location
 Finish $Probe $OutDir

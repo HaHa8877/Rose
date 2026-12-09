@@ -37,7 +37,7 @@
 
 - [x] **T019**（做法改了）原计划改 `ui\handlers\skin_display_handler.py`，实测那 283 行是被客户端点击事件驱动的回调，不是列表数据源（客户端自己画皮肤网格，桥插件只有 5.7 KB，塞不进条目）。改为自建窗口：`skinlib\rows.py` 提供 `SkinRow`/`build_rows`/`search`/`champions`，`ui\catalog_window.py` 画列表，托盘 `Skin Library` 打开。
 - [x] **T020** 未下载条目点「下载」即起线程调 `ensure_skin`，行内显示 `排队…/下载中…/已下载`，失败把 `detail`（含 `failureKind`）写在状态行；再点一次即重试。**没有**单独的"重试"按钮，重试就是再按一次下载。
-- [~] **T021** 变体只显示数量（`变体` 列），不能单独选一个 chroma 下载。`ensure_skin(131, 131066)` 已实测能下子包（344,954 B / 4,377 ms），窗口还没把它做成可点行。
+- [x] **T021** 每个 chroma / form 都是一行可点子行（`variant_items` → Treeview 子节点），点「下载」只下那一个包；`rows.full_skin_id` 把目录的短号换成游戏的 `champ*1000+n`，包落在 `skins\<champ>\<full>\<full>.fantome`（= 注入器读的路径）。实测 `131/131066` 下载 344,954 B / 1,322 ms，`--test 131 131066` 1,187 ms → `overlay-cache\131\131066`，135.2 MB、零地图。
 - [~] **T022** 主标题已是 catalog 显示名（`General Wukong`）。LCU 中文副标题没接——它要连客户端 LCU，窗口目前不依赖客户端运行。两者都缺时显示空而不是 id（`build_rows` 跳过映射不到 game id 的英雄）。
 - [~] **T023** 顶部显示 `目录版本 16.23`，但没做"与本地游戏 patch 不一致"的比对与可关闭提示；需要读游戏 patch 才能比。
 - [!] **T024** 冷机验证：需要真机删掉 `skins` 与 `classic` 再走一遍（这是用户侧动作，不要替他删库）。
@@ -173,5 +173,9 @@ said it would be.
   the row builder runs, the whole catalogue is listed, search finds `General Wukong`, a package
   on disk is marked downloaded, the window module imports, and the tray offers the entry.
   `run-all.ps1` is at **24 probes, all green**.
-- **T044 closed here too.** ``import_mod_file`` now calls ``storage._mark_imported``, which writes ``skinlib.cache.IMPORTED_MARKER`` beside the package; a 1-byte budget run leaves it in place (measured).`r`n- **What is still thin.** Variants are counted, not selectable (T021); no LCU Chinese subtitle
+- **T044 closed here too.** ``import_mod_file`` now calls ``storage._mark_imported``, which writes ``skinlib.cache.IMPORTED_MARKER`` beside the package; a 1-byte budget run leaves it in place (measured).`r`n- **Closed after the first pass.** Variants are now selectable rows (T021) and the download path
+  uses the game's full id, so a chroma lands where the injector looks for it; the row list also
+  stops claiming "not downloaded" for packages that are on disk under their full id (it went from
+  1 to 1,965 of 1,967 on this machine).
+- **What is still thin.** No LCU Chinese subtitle
   (T022); the patch is displayed but never compared (T023); the cold machine run is T024.
