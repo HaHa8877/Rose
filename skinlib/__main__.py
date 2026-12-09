@@ -17,7 +17,7 @@ import json
 import os
 import sys
 
-from . import cache, catalog, client, downloader, ensure, source
+from . import cache, catalog, client, downloader, ensure, names, source
 
 
 def _snapshot(champions_json: str, root: str = None, refresh: bool = False):
@@ -138,6 +138,26 @@ def _cmd_verify(args) -> int:
     return 0
 
 
+def _cmd_names(args) -> int:
+    """Report the localised names the window would use, and cache them when asked."""
+    cached = names.load(args.user_data, args.patch)
+    state = "cached"
+    entries = cached
+    if not entries and args.fetch:
+        fetched = names.fetch()
+        if fetched:
+            names.save(args.user_data, args.patch, fetched)
+            entries, state = fetched, "fetched"
+        else:
+            state = "unavailable"
+    elif not entries:
+        state = "empty"
+    print(json.dumps({"ok": True, "state": state, "patch": args.patch,
+                      "count": len(entries), "sample": dict(list(sorted(entries.items()))[:3])},
+                     ensure_ascii=False))
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="skinlib")
     sub = parser.add_subparsers(dest="verb", required=True)
@@ -172,6 +192,13 @@ def main(argv=None) -> int:
     p = sub.add_parser("verify")
     p.add_argument("--path", required=True)
     p.set_defaults(func=_cmd_verify)
+
+    p = sub.add_parser("names")
+    p.add_argument("--user-data", required=True)
+    p.add_argument("--patch")
+    p.add_argument("--fetch", action="store_true",
+                   help="ask the client when the cache is empty (needs a running client)")
+    p.set_defaults(func=_cmd_names)
 
     args = parser.parse_args(argv)
     try:

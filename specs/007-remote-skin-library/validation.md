@@ -115,3 +115,23 @@ library at all), T042 (a real match).
 
 T024 is closed by this pass. T022 (client-localised names) and T042 (a real match) still wait for the things
 only a live client and a live player can provide.
+## 2026-12-10 00:40 — the client's own skin names, without depending on the client
+
+The window now speaks the player's language when it can, and keeps opening when it cannot.
+
+| What was asked | What now happens |
+|---|---|
+| rows show the client's localised skin name | `skinlib.names` reads `/lol-game-data/assets/v1/skins.json` and caches `{skinId: name}` as `cache/names/names-<patch>.json` |
+| the window must not wait for the client | the cache is read synchronously at open; the client is asked once, in a worker |
+| the window must not change language when the client closes | cached names are used whether or not the client is running; a new patch makes the cache stale and rows fall back to English |
+| a skin the client does not know | keeps the catalogue's name; no row is added, removed or blanked (1,967 in, 1,967 out) |
+
+Verified by `probe-catalog-ui.ps1` (9 new assertions): empty cache → empty map; save/load round trip → 2 entries;
+`16.24` sees nothing of `16.23`; `266033 → LOCALISED_AATROX` lands on Aatrox skin 33; `1001 → LOCALISED_ANNIE`
+does not leak to another champion; Aatrox 31 keeps `Mecha Aatrox`; row count unchanged; `python -m skinlib names`
+reports `state=cached` with the map, and `--fetch` against a closed client reports `state=unavailable` instead of raising.
+
+The online half needs the client running; it is the same socket the plugin has used since before this feature, and a
+failure there costs the cache, never a row.
+
+Suite: **25 passed, 0 failed** (no new probe file; nine assertions were added to `probe-catalog-ui.ps1`).

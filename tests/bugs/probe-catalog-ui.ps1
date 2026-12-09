@@ -139,6 +139,51 @@ Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue
 # T024: a machine with no library at all. Empty folder, empty cache, catalogue fetched fresh: the
 # list must still show every skin and mark none as downloaded, so the first launch has something to
 # click instead of an empty window.
+# T022: the client's own names. The client is not running in this probe, so what is proven here is
+# the half that must not depend on it: an empty cache, a cache keyed by patch, and rows that take a
+# localised name where the map has one while every other row keeps the catalogue's English name.
+$nameScratch = Join-Path $env:TEMP ('catalog-names-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$names = Invoke-Py @"
+import json, os
+from skinlib import catalog, catalog_paths, names, rows
+root = r'$nameScratch'
+ids = catalog.load_champion_ids(catalog_paths.find_champions_json())
+data = open(os.path.join(os.environ['LOCALAPPDATA'], 'Rose', 'cache', 'catalog', 'catalog-skins.json'), 'rb').read()
+snap = catalog.parse_index(data, champion_ids=ids)
+skins = str(catalog_paths.find_skins_root())
+empty = names.load(root, '16.23')
+m = {266033: 'LOCALISED_AATROX', 1001: 'LOCALISED_ANNIE'}
+saved = names.save(root, '16.23', m)
+after = names.load(root, '16.23')
+other = names.load(root, '16.24')
+plain = rows.build_rows(snap, skins, ids)
+named = rows.build_rows(snap, skins, ids, names=m)
+def pick(rs, cid, sid):
+    return [r for r in rs if r.champion_id == cid and r.skin_id == sid][0].name
+print(json.dumps({'empty': len(empty), 'saved': saved, 'after': len(after), 'other': len(other),
+                  'aatrox': pick(named, 266, 33), 'annie': pick(named, 1, 1),
+                  'kept': pick(named, 266, 31) == pick(plain, 266, 31),
+                  'rows': len(plain) == len(named)}))
+"@
+$nm = $null
+try { $nm = $names | ConvertFrom-Json } catch { }
+Check 'a machine with no cached names starts empty' ($null -ne $nm -and $nm.empty -eq 0) $names
+if ($null -ne $nm) {
+    Check 'names round-trip through the cache' ($nm.saved -eq $true -and $nm.after -eq 2) ("saved={0} after={1}" -f $nm.saved, $nm.after)
+    Check 'the cache is keyed by patch' ($nm.other -eq 0) ("16.24 -> {0}" -f $nm.other)
+    Check 'a localised name lands on the right skin' ($nm.aatrox -eq 'LOCALISED_AATROX') $nm.aatrox
+    Check 'a localised name is not shifted to another champion' ($nm.annie -eq 'LOCALISED_ANNIE') $nm.annie
+    Check 'a skin the client does not know keeps its English name' ($nm.kept -eq $true) ("kept={0}" -f $nm.kept)
+    Check 'localised names change no rows' ($nm.rows -eq $true) ("rows equal={0}" -f $nm.rows)
+}
+$namesCli = & $Python -X utf8 -m skinlib names --user-data $nameScratch --patch 16.23 2>&1
+$namesCliText = ($namesCli | Out-String).Trim()
+Check 'the CLI reports the cache it has' ($namesCliText -match '"count": 2') $namesCliText
+$namesLive = & $Python -X utf8 -m skinlib names --user-data (Join-Path $nameScratch 'live') --patch 16.23 --fetch 2>&1
+$namesLiveText = ($namesLive | Out-String).Trim()
+Check 'asking a closed client is reported, not raised' ($namesLiveText -match '"state": "unavailable"') $namesLiveText
+Remove-Item $nameScratch -Recurse -Force -ErrorAction SilentlyContinue
+
 $cold = Join-Path $env:TEMP ('catalog-cold-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force -Path (Join-Path $cold 'skins') | Out-Null
 $coldOut = Invoke-Py @"

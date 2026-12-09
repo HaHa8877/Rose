@@ -63,14 +63,19 @@ def is_downloaded(skins_root: str, champion_id: int, skin_number: int) -> bool:
 
 
 def build_rows(snapshot: CatalogSnapshot, skins_root: str,
-               champion_ids: Optional[Dict[str, int]] = None) -> List[SkinRow]:
+               champion_ids: Optional[Dict[str, int]] = None,
+               names: Optional[Dict[int, str]] = None) -> List[SkinRow]:
     """One row per skin, champions in catalogue order, skins by id.
 
     A champion whose name we cannot map to a game id is skipped: without the id we cannot
     build a download path or tell the injector what to look for, so a row for it would be a
     button that cannot work.
+
+    `names` holds the client's own names (see `skinlib.names`); the catalogue's English name
+    stands in wherever the client has nothing to say, so a row never disappears or blanks.
     """
     ids = champion_ids or {}
+    localised = names or {}
     rows: List[SkinRow] = []
 
     for key in sorted(snapshot.champions):
@@ -88,7 +93,7 @@ def build_rows(snapshot: CatalogSnapshot, skins_root: str,
                 champion_id=champion_id,
                 champion_key=key,
                 skin_id=skin_id,
-                name=skin.name,
+                name=localised.get(full_skin_id(champion_id, skin_id)) or skin.name,
                 downloaded=_downloaded(skins_root, champion_id, skin_id),
                 variants=len(items),
                 is_default=skin.is_default,

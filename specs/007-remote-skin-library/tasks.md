@@ -38,7 +38,7 @@
 - [x] **T019**（做法改了）原计划改 `ui\handlers\skin_display_handler.py`，实测那 283 行是被客户端点击事件驱动的回调，不是列表数据源（客户端自己画皮肤网格，桥插件只有 5.7 KB，塞不进条目）。改为自建窗口：`skinlib\rows.py` 提供 `SkinRow`/`build_rows`/`search`/`champions`，`ui\catalog_window.py` 画列表，托盘 `Skin Library` 打开。
 - [x] **T020** 未下载条目点「下载」即起线程调 `ensure_skin`，行内显示 `排队…/下载中…/已下载`，失败把 `detail`（含 `failureKind`）写在状态行；再点一次即重试。**没有**单独的"重试"按钮，重试就是再按一次下载。
 - [x] **T021** 每个 chroma / form 都是一行可点子行（`variant_items` → Treeview 子节点），点「下载」只下那一个包；`rows.full_skin_id` 把目录的短号换成游戏的 `champ*1000+n`，包落在 `skins\<champ>\<full>\<full>.fantome`（= 注入器读的路径）。实测 `131/131066` 下载 344,954 B / 1,322 ms，`--test 131 131066` 1,187 ms → `overlay-cache\131\131066`，135.2 MB、零地图。
-- [~] **T022** 主标题已是 catalog 显示名（`General Wukong`）。LCU 中文副标题没接——它要连客户端 LCU，窗口目前不依赖客户端运行。两者都缺时显示空而不是 id（`build_rows` 跳过映射不到 game id 的英雄）。
+- [x] **T022** 客户端本地化皮肤名：`skinlib/names.py` 从 `/lol-game-data/assets/v1/skins.json` 取 `{skinId: name}`，**按补丁号落盘缓存**（`cache/names/names-<patch>.json`）。窗口只用缓存 + 后台补一次，客户端关着照旧打开（英文名），开着就换成中文并原地重排已有行；换版本后缓存自然失效回到英文。**不做**"客户端开着才中文、关了就变英文"的抖动。离线半边由 9 条断言覆盖；在线半边要客户端在跑（`python -m skinlib names --user-data <dir> --patch 16.23 --fetch`）。
 - [x] **T023** 顶部同时显示 `目录版本 16.23 · 客户端 16.23`；客户端那一半从安装目录的 `LeagueClient.exe` 版本资源读（`skinlib/patch.py`，`GetFileVersionInfo`，不需要客户端在线），版本不同则标红写"（版本不同，皮肤可能对不上）"，只提示不拦截（目录常常领先一个版本）。读不到就写"客户端版本未知"，不猜。`probe-catalog-ui.ps1` 四条断言守住 same/diff/unknown 三种措辞。
 - [x] **T024** 冷机验证：不删玩家的库也能证明——`probe-catalog-ui.ps1` 用**空目录 + 空缓存**现拉目录再建行（1,967 皮肤 / 173 英雄 / `downloaded=0` / 磁盘 0 文件 / 请求 200），`probe-download.ps1` 同样从空 `skins-root` 走下载→落盘→注入路径。删库这一步留给玩家，不再阻塞。
 
@@ -178,7 +178,7 @@ said it would be.
   stops claiming "not downloaded" for packages that are on disk under their full id (it went from
   1 to 1,965 of 1,967 on this machine).
 - **What is still thin.** No LCU Chinese subtitle
-  (T022); the patch is displayed but never compared (T023); the cold machine run is T024.
+  (T022, done on 2026-12-10); the patch is displayed and compared (T023); the cold machine run is T024, proven without touching the player library.
 ## Phase 14: Convergence, second pass (2026-12-09 23:59)
 
 Re-read `spec.md` FR-001..017 / SC-001..008 against what now exists. Closed since Phase 12: T044 (imported
@@ -188,11 +188,11 @@ walked). The suite is at 25 probes, all green.
 
 Still open, and deliberately so:
 
-- **T022 — the Chinese subtitle.** Rows carry the catalogue's English name only. The client's own skin names
-  live in `/lol-game-data/assets/v1/skins.json`, which needs a live client and a second network path; the
-  window would then show one language or the other depending on whether the client is up. Deferred: a wrong
-  name is worse than a consistent English one, and this is the only place in 007 that would make the UI
-  behave differently with the client closed.
+- **T022 — the Chinese subtitle (done 2026-12-10).** `skinlib.names` caches the client's `/lol-game-data/assets/v1/skins.json`
+  map as `cache/names/names-<patch>.json`, so a row shows the player's own language without the window depending on the
+  client being up: cache first, the client fills it in the background once, and a new patch invalidates it back to English
+  rather than serving last patch's names. Nine assertions cover the offline half (empty cache, round trip, patch keying,
+  correct row, no row count change, CLI states); the online half needs the client running.
 - **T023 — closed on 2026-12-10.** The header now reads `目录版本 16.23 · 客户端 16.23`. The client half comes
   from the version resource of `LeagueClient.exe` inside the install (`skinlib/patch.py`), so it works with
   the client closed and needs no LCU call; a difference turns the line red and appends 版本不同，皮肤可能对不上,

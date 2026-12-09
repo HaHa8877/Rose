@@ -21,6 +21,7 @@ from typing import Dict, List, Optional
 from skinlib import catalog as catalog_mod
 from utils.core.paths import get_user_data_dir
 from skinlib import ensure as ensure_mod
+from skinlib import names as names_mod
 from skinlib import patch as patch_mod
 from skinlib import rows as rows_mod
 from skinlib import source as source_mod
@@ -78,6 +79,7 @@ class CatalogWindow:
         self._current_champion: Optional[int] = None
         self._busy = False
         self._progress: Dict[int, str] = {}
+        self._names: Dict[int, str] = {}
 
     # ---------------------------------------------------------------- data
     def load(self) -> bool:
@@ -90,12 +92,42 @@ class CatalogWindow:
         if snapshot is None:
             return False
         self.snapshot = snapshot
-        self.rows = rows_mod.build_rows(snapshot, self.skins_root, ids)
+        # The client's names are read from the cache first so the window opens instantly and
+        # never changes language when the client closes; a worker fills the cache when empty.
+        self._names = names_mod.load(str(get_user_data_dir()), getattr(snapshot, "patch", None))
+        if not self._names:
+            threading.Thread(target=self._fetch_names, args=(snapshot.patch,), daemon=True).start()
+        self.rows = rows_mod.build_rows(snapshot, self.skins_root, ids, names=self._names)
         self._by_champion = {}
         for row in self.rows:
             self._by_champion.setdefault(row.champion_id, []).append(row)
         _log(self.log, f"catalogue window: {len(self.rows)} skins across {len(self._by_champion)} champions")
         return True
+
+    def _fetch_names(self, patch) -> None:
+        """One off: ask the client for its own names, cache them, rebuild the names in place."""
+        try:
+            names = names_mod.localized(str(get_user_data_dir()), patch, log=self.log)
+        except Exception as exc:
+            _log(self.log, f"client skin names unavailable: {exc}")
+            return
+        if not names:
+            return
+        self._names = names
+        _log(self.log, f"client skin names: {len(names)} entries cached for patch {patch}")
+        try:
+            if self._window is not None and self._window.winfo_exists():
+                self._window.after(0, self._apply_names)
+        except Exception:
+            pass
+
+    def _apply_names(self) -> None:
+        """Relabel the rows already on screen; a skin the client does not know keeps its name."""
+        for row in self.rows:
+            localised = self._names.get(rows_mod.full_skin_id(row.champion_id, row.skin_id))
+            if localised and localised != row.name:
+                row.name = localised
+        self._refresh_skins()
 
     def _fetch(self, ids):
         try:
