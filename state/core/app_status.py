@@ -6,7 +6,6 @@ Manages the app state and tray icon status based on initialization checks
 """
 
 from utils.core.logging import get_logger
-from utils.core.paths import get_skins_dir
 
 log = get_logger()
 
@@ -40,82 +39,23 @@ class AppStatus:
         
     def check_previews_downloaded(self) -> bool:
         """
-        Check if skin previews are downloaded from merged database
-        
-        Returns:
-            True if previews are downloaded, False otherwise
+        Spec 007: the library is remote, so "previews downloaded" is no longer a state.
+
+        A preview is fetched next to the package the first time a skin is used; asking
+        whether the whole library has pictures would just walk a folder that is meant to
+        stay small. Keeping the method (and returning True) lets callers stay unchanged.
         """
-        try:
-            skins_dir = get_skins_dir()
-            if not skins_dir.exists():
-                return False
-            
-            # Check if there are preview image files in the merged structure
-            # Structure: {champion_id}/{skin_id}/{skin_id}.png and {champion_id}/{skin_id}/{chroma_id}/{chroma_id}.png
-            # The first one answers: listing them all walked the whole library (1s, 9000 files)
-            return next(skins_dir.rglob("*.png"), None) is not None
-        except Exception as e:
-            log.debug(f"Failed to check previews directory: {e}")
-            return False
-    
+        return True
+
     def check_skins_downloaded(self) -> bool:
         """
-        Check if skins are downloaded from the repository using new merged structure
-        
-        Returns:
-            True if skins directory exists and has content, False otherwise
-        """
-        try:
-            skins_dir = get_skins_dir()
-            
-            # Check if directory exists
-            if not skins_dir.exists():
-                return False
-            
-            # Check if directory has any champion folders with skin files
-            champion_dirs = [d for d in skins_dir.iterdir() if d.is_dir()]
-            if not champion_dirs:
-                return False
-            
-            # Check if at least one champion has skin files in new structure
-            # Structure: {champion_id}/{skin_id}/{skin_id}.zip and {champion_id}/{skin_id}/{chroma_id}/{chroma_id}.zip
-            for champion_dir in champion_dirs:
-                # Check for skin subdirectories
-                for skin_dir in champion_dir.iterdir():
-                    if not skin_dir.is_dir():
-                        continue
-                    
-                    # Check if this is a skin directory (numeric name)
-                    try:
-                        int(skin_dir.name)
-                        
-                        # Check for base skin file (.zip or .fantome)
-                        skin_zip = skin_dir / f"{skin_dir.name}.zip"
-                        skin_fantome = skin_dir / f"{skin_dir.name}.fantome"
-                        if skin_zip.exists() or skin_fantome.exists():
-                            return True
+        Spec 007: skins are fetched on demand, so this is always "ready".
 
-                        # Check for chroma files (.zip or .fantome)
-                        for chroma_dir in skin_dir.iterdir():
-                            if chroma_dir.is_dir():
-                                try:
-                                    int(chroma_dir.name)  # Check if it's a chroma directory
-                                    chroma_zip = chroma_dir / f"{chroma_dir.name}.zip"
-                                    chroma_fantome = chroma_dir / f"{chroma_dir.name}.fantome"
-                                    if chroma_zip.exists() or chroma_fantome.exists():
-                                        return True
-                                except ValueError:
-                                    continue
-                    except ValueError:
-                        # Not a skin directory, skip
-                        continue
-            
-            return False
-        except Exception as e:
-            log.debug(f"Failed to check skins directory: {e}")
-            return False
-    
-    
+        It used to mean "the mirror finished"; there is no mirror any more. The first pick of
+        a skin downloads that one package in about a second, which is not a startup concern.
+        """
+        return True
+
     def update_status(self, force=False):
         """
         Update the application status by checking skin download state

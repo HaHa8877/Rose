@@ -346,6 +346,15 @@ hiddenimports = [
     
     # Top-level modules
     'config',
+    # 007: the skin library is imported lazily from the injection path, so PyInstaller cannot
+    # see it by scanning. Without these the packaged app has no catalogue and cannot download.
+    'skinlib',
+    'skinlib.cache',
+    'skinlib.catalog',
+    'skinlib.client',
+    'skinlib.downloader',
+    'skinlib.ensure',
+    'skinlib.source',
 ]
 
 # Exclusions - modules we don't need (reduces size and build time)

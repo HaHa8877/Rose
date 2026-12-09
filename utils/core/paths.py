@@ -280,8 +280,12 @@ def get_desktop_user_desktop_dir() -> Path:
 
 def get_skins_dir() -> Path:
     """
-    Get the skins directory path.
-    Creates the directory if it doesn't exist.
+    The package cache — not a library.
+
+    Since 007 this folder holds only the skins that were actually used, filled on demand by
+    `skinlib` and pruned to a budget. Nothing enumerates it to build a list of "what is available":
+    the available list comes from the remote catalogue (`skinlib.catalog`). The injector reads it
+    because that is where it looks for a `.fantome`, which is the one reason the path still exists.
     """
     skins_dir = get_user_data_dir() / "skins"
     skins_dir.mkdir(parents=True, exist_ok=True)
@@ -290,8 +294,12 @@ def get_skins_dir() -> Path:
 
 def get_classic_skins_dir() -> Path:
     """
-    Get the Rift Classic skins directory path (LeagueSkins' classic/ folder).
-    Creates the directory if it doesn't exist.
+    The old Rift Classic mirror (LeagueSkins' classic/ folder). Deprecated, read-only.
+
+    007 stopped downloading into it, and 006 established that it is *not* a copy of `skins`
+    (1,691 files share a name, only 3 are byte-identical). It is therefore left alone: no code
+    writes here any more, and nothing deletes it automatically. A player who wants the space back
+    is told how much it holds and decides for themselves.
     """
     classic_dir = get_user_data_dir() / "classic"
     classic_dir.mkdir(parents=True, exist_ok=True)

@@ -43,11 +43,9 @@ SKINS_DIR = Path(os.environ.get("LOCALAPPDATA", "")) / "Rose" / "skins"
 #: Client language discovered while building the loading-name mod (E2 ``locale``).
 _LAST_LOCALE: Optional[str] = None
 
-# Off by default: the loading-screen name needs a second mod that arrives seconds
-# after the pick, and the race it creates (rebuild + re-inject next to the game
-# start) cost the skin itself. Turn it on deliberately with
-# ROSE_LOADING_NAME=1 once the race is solved.
-LOADING_NAME_ENABLED = os.environ.get("ROSE_LOADING_NAME", "").strip().lower() in ("1", "true", "yes", "on")
+# On by default since 007: builds take 1–2 s now that packages carry no model files, so the
+# extra loading-name mod no longer costs the skin itself. Set ROSE_LOADING_NAME=0 to opt out.
+LOADING_NAME_ENABLED = os.environ.get("ROSE_LOADING_NAME", "1").strip().lower() not in ("0", "false", "no", "off")
 
 #: Monotonic counter: a thread whose generation is no longer current must not
 #: publish its payload, otherwise the older pick overwrites the newer one (R16).
@@ -79,6 +77,82 @@ def _resolve_fantome(champion_id: int, skin_id: int) -> Optional[Path]:
             if candidate.parent.name == str(skin_id):
                 return candidate
     return canonical
+
+
+#: The catalogue and the packages come from the remote library (spec 007). One snapshot is
+#: reused for the whole session; setting ``ROSE_REMOTE_SKINS=0`` turns the download off and
+#: leaves the local folder as the only source.
+REMOTE_SKINS_ENABLED = os.environ.get("ROSE_REMOTE_SKINS", "1").strip().lower() not in ("0", "false", "no", "off")
+
+_CATALOGUE = None
+_CATALOGUE_LOCK = threading.Lock()
+
+
+def _remote_catalogue():
+    """Load the catalogue once, from the snapshot on disk when there is one."""
+    global _CATALOGUE
+    with _CATALOGUE_LOCK:
+        if _CATALOGUE is not None:
+            return _CATALOGUE
+    try:
+        from skinlib import catalog as skinlib_catalog
+        from skinlib import ensure as skinlib_ensure
+
+        tools_dir = None
+        for candidate in _candidate_tools_dirs():
+            json_path = candidate / "rose-cslol" / "champions.json"
+            if json_path.is_file():
+                tools_dir = json_path
+                break
+        if tools_dir is None:
+            log.debug("[SKINLIB] champions.json not found; remote skins are unavailable")
+            return None
+        root = str(Path(os.environ.get("LOCALAPPDATA", "")) / "Rose")
+        store = skinlib_catalog.SnapshotStore(root)
+        catalogue = skinlib_ensure.load_catalogue(str(tools_dir), store, log=log.info)
+    except Exception as exc:
+        log.warning(f"[SKINLIB] catalogue could not be loaded: {exc}")
+        return None
+    with _CATALOGUE_LOCK:
+        _CATALOGUE = catalogue
+    return catalogue
+
+
+def _ensure_package(champion_id: int, skin_id: int) -> None:
+    """Download one package if the injector cannot find it (spec 007 US1)."""
+    try:
+        from skinlib import ensure as skinlib_ensure
+
+        catalogue = _remote_catalogue()
+        if catalogue is None:
+            return
+        result = skinlib_ensure.ensure_skin(
+            int(champion_id), int(skin_id), str(SKINS_DIR), catalogue, log=log.info
+        )
+        if result.state == "downloaded":
+            log.info(
+                f"[SKINLIB] downloaded skin {skin_id} (champion {champion_id}) "
+                f"in one pass: {result.bytes} bytes"
+            )
+        elif result.state == "failed":
+            log.warning(
+                f"[SKINLIB] 皮肤下载失败 skin={skin_id} 原因={result.failure_kind} ({result.detail})"
+            )
+        elif result.state == "missing":
+            log.info(f"[SKINLIB] skin {skin_id} is not in the library catalogue ({result.detail})")
+    except Exception as exc:
+        log.warning(f"[SKINLIB] could not prepare skin {skin_id}: {exc}")
+
+
+def _ensure_package_async(champion_id: int, skin_id: int) -> None:
+    if not REMOTE_SKINS_ENABLED or not champion_id or not skin_id:
+        return
+    if _resolve_fantome(champion_id, skin_id).is_file():
+        return
+    log.info(f"[SKINLIB] skin {skin_id} is not on disk; asking the library for it")
+    threading.Thread(
+        target=_ensure_package, args=(int(champion_id), int(skin_id)), daemon=True
+    ).start()
 
 
 def _candidate_paths(tools_dir: Path) -> List[Path]:
@@ -215,6 +289,9 @@ class CslolOverlayManager:
         self._pending_champion = champion_id
         if skin_id:
             log.info(f"[INJECT] cslol: pending skin {skin_id} (champion {champion_id})")
+            # Spec 007: the library is remote, so the package for this pick may not exist yet.
+            # Ask for it now — champ select is the only window wide enough to download in.
+            _ensure_package_async(champion_id, skin_id)
             if LOADING_NAME_ENABLED:
                 self._prepare_loading_name(skin_id, champion_id)
             else:
@@ -246,8 +323,15 @@ class CslolOverlayManager:
                 set_locale_hint(locale)
             set_cslol_mode(True)
             fantome = _resolve_fantome(champion_id, skin_id)
-            if fantome is None or not fantome.is_file():
-                # No fantome means the skin was never imported: say so in Chinese and
+            if not fantome.is_file():
+                # Spec 007: a package that is not on disk is usually still downloading. Give it
+                # a few seconds before giving up — the pick happened seconds ago.
+                deadline = time.time() + 4.0
+                while not fantome.is_file() and time.time() < deadline:
+                    time.sleep(0.2)
+                    fantome = _resolve_fantome(champion_id, skin_id)
+            if not fantome.is_file():
+                # No fantome means the skin could not be fetched: say so in Chinese and
                 # leave the current overlay alone instead of writing an empty pending
                 # (spec 002 US2 / FR-07).
                 log.warning(

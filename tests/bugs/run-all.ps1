@@ -27,6 +27,11 @@ $probes = @(
     'probe-no-touch.ps1',
     'probe-stop-injection.ps1',
     'probe-library-safety.ps1',
+    # The remote library: the catalogue replaces the local mirror, so these three cover what the
+    # 4 GB folder used to do — it answers, a package arrives on demand, and the folder stays small.
+    'probe-catalog.ps1',
+    'probe-download.ps1',
+    'probe-cache-budget.ps1',
     'probe-package.ps1',
     # last on purpose: it starts and stops the app to watch its sockets
     'probe-no-egress.ps1'

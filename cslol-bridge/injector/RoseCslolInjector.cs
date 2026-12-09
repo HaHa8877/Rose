@@ -892,8 +892,14 @@ static class Injector
                 string low = champ.ToLowerInvariant();
                 string anchorRel = "assets/characters/" + low + "/skins/base/" + low + ".skl";
                 ulong anchorHash = RoseCslol.PathHash.Of(anchorRel);
-                if (src.Contains(anchorHash)) {
-                    // The mod already carries the name mod-tools looks for.
+                // The mesh is the entry that actually trips mod-tools. A wad carrying
+                // `<champ>_base.skn` and no `<champ>.skn` is still unmappable, and one
+                // unmappable entry is enough for the tool to rewrite the whole game tree -
+                // LeeSin and Diana did exactly that with a 100-byte `.skl` anchor in place.
+                string anchorSknRel = "assets/characters/" + low + "/skins/base/" + low + ".skn";
+                ulong anchorSknHash = RoseCslol.PathHash.Of(anchorSknRel);
+                if (src.Contains(anchorHash) && src.Contains(anchorSknHash)) {
+                    // The mod already carries both names mod-tools looks for.
                     Directory.CreateDirectory(Path.GetDirectoryName(statePath));
                     File.WriteAllText(statePath, stamp);
                     return;
@@ -906,6 +912,7 @@ static class Injector
                 if (b == null) return;
                 foreach (var e in src.Entries) b.AddFrom(src, e);
                 b.AddBytes(anchorHash, new byte[100], 100, 0, 0);
+                if (!src.Contains(anchorSknHash)) b.AddBytes(anchorSknHash, new byte[100], 100, 0, 0);
 
                 string tmp = wad + ".anchored";
                 b.Write(tmp);

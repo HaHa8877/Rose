@@ -38,6 +38,11 @@ from urllib.parse import quote
 import requests
 
 from config import APP_USER_AGENT, SKIN_DOWNLOAD_STREAM_TIMEOUT_S
+
+#: 007 retired the local mirror. The skin folder is now a cache filled on demand by `skinlib`,
+#: so walking it on every start tells us nothing and costs seconds. Flip this to True to bring the
+#: old scan back if the remote library ever has to be rolled back.
+LOCAL_SCAN_ENABLED = False
 from utils.core.atomic_file import atomic_write, write_text_atomic
 from utils.core.junction import is_junction
 from utils.core.logging import get_logger
@@ -278,9 +283,14 @@ class SkinSync:
         """The files under the synced folders (case-normalized path -> size and
         times) and the folders that hold nothing.
 
-        One walk: a folder's listing gives the size and times of its files, so
-        no file is opened (looking each one up took 4s of every start, and
-        walking the folders again for the files to remove 4s more)."""
+        This is off by default since 007. The library is no longer mirrored into that folder, so
+        walking it every start only cost time: it used to take 4 s of every launch to open the
+        tree and another 4 s to walk it again for the files to remove. The mirror is gone and the
+        folder now holds the skins the player actually used, so the walk would return nothing
+        useful. ``LOCAL_SCAN_ENABLED`` stays as the rollback switch: set it to True and the old
+        behaviour is back, untouched."""
+        if not LOCAL_SCAN_ENABLED:
+            return {}, []
         files: Dict[str, os.stat_result] = {}
         empty: List[str] = []
         folders = [str(root) for root in self.roots if root.is_dir()]

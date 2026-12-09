@@ -1,0 +1,66 @@
+# Validation — 007 remote skin library
+
+Measured on this machine, Windows, live patch 16.23, `HaHa8877/LeagueSkinsNew` at
+`pushed_at 2026-11-23`.
+
+## Before / after
+
+| What | Before (local mirror) | After (remote, on demand) |
+|---|---|---|
+| Skin folder | `skins` 9,200 files / **4,046.1 MB** + `classic` 1,807 / **640.4 MB** | one package per skin actually used, ~0.3–2 MB each, pruned at 1,500 MB |
+| Startup | walked the whole tree to know what was "available" | 0 scans; the catalogue snapshot is 344 KB and read in **32 ms** |
+| Catalogue | n/a (the folder was the catalogue) | 352,305 B index, **173 champions / 1,967 skins / 0 skipped**, parsed in **19.4 ms** |
+| Package fetch | n/a | 262,685 B in **1,264 ms**; a 344,954 B chroma in **1,940 ms** |
+| Overlay build (`62/62002`) | 8–16 s, champion wad + **3,391 MB of maps** (written then deleted) | **3,561 ms** including process start, **one 63.6 MB wad, zero maps** |
+| Loading name | never produced (`LOADING_NAME_ENABLED` defaulted off) | built (`ROSE-LoadingName`), default on, waits up to 4 s for a download |
+
+## Requirement coverage
+
+| Requirement | Where it is proven |
+|---|---|
+| FR-001 catalogue answers | `probe-catalog.ps1` — 173 champions, patch non-empty, `skipped=0` |
+| FR-002 mapping complete | `probe-catalog.ps1` — `monkeyking=62`, `nunu=20`, 173/173 resolved |
+| FR-003 snapshot, offline read | `probe-catalog.ps1` — warm read from `cache/catalog/catalog-skins.json` |
+| FR-004 both package shapes | `probe-catalog.ps1` — parent file vs nested variant URL |
+| FR-005 download on demand | `probe-download.ps1` — `downloaded`, 262,685 B, correct path |
+| FR-006 correct layout | `probe-download.ps1` — `skins\<champ>\<skin>\<skin>.fantome` |
+| FR-007 not a package → refused | `probe-download.ps1` — junk file → exit 4, `kind=checksum` |
+| FR-008 unknown id | `probe-download.ps1` — exit 3, `state=missing`, nothing written |
+| FR-009 second request free | `probe-download.ps1` — `cached`, mtime unchanged |
+| FR-010 budget | `probe-cache-budget.ps1` — 8 MB library pruned to ≤5 MB |
+| FR-011 imported survives | `probe-cache-budget.ps1` — `.imported` package and kept package both survive |
+| FR-012 over-budget is reported | `probe-cache-budget.ps1` — 1 MB budget, protected packages kept, still over |
+| FR-013/014 no local scan | `skin_sync.scan()` returns nothing (`LOCAL_SCAN_ENABLED = False`); `app_status` no longer walks |
+| FR-015 injected skin is the picked one | Phase 11 (`46e6f13`), unchanged by 007 |
+| FR-016 no writes to the game | `probe-no-touch.ps1` — 524 wads, fingerprint identical before/after |
+| FR-017 no egress beyond the source | `probe-no-egress.ps1` — no established remote socket outside the library fetch |
+
+## Suite
+
+`run-all.ps1` → **`probes: 23 passed, 0 failed`** (three new: `probe-catalog`, `probe-download`,
+`probe-cache-budget`). Run it alone: two concurrent runs fight over `tests\bugs\out\*.txt`.
+
+## Rollback
+
+* `ROSE_REMOTE_SKINS=0` — the injector stops downloading; skins already on disk keep working.
+* `ROSE_LOADING_NAME=0` — turn the loading-screen name back off.
+* `skin_sync.LOCAL_SCAN_ENABLED = True` — bring the old folder walk back.
+* The old downloaders are still on disk and unreferenced; re-pointing the launcher sequence at
+  `SkinSyncSequence` restores the mirror.
+
+## Not measured
+
+* First start on a machine that has never run Rose (I cannot be the first user twice).
+* Concurrency under a bad network: the 3-at-a-time limit and the merge are unit-tested, not
+  observed during a real patch-day burst.
+* Whether the client's own skin list and this catalogue agree on every id; they agree on all 173
+  champion keys, which is the part the code depends on.
+
+## Honest gaps in this phase
+
+* T019–T024 (a browser in Rose's own UI) are **not built**. Picking still happens in the League
+  client, and `ensure` downloads whatever the client reports. That is the same shape as the
+  launcher that inspired this, minus its own window — a UI is a separate piece of work and the
+  user asked for "not bloated", so it needs a decision rather than a guess.
+* T030 (offer to delete `classic`) and T031 (fake 1,000 packages) are deferred: the first needs a
+  UI, the second needs a cold machine to be meaningful.
