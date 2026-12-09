@@ -175,3 +175,22 @@ the sentence. The first version of that hint crashed on `--champion 999 --skin 9
 
 T042 stays open: everything up to and including `live ok` is now evidenced on a fresh package, and the only
 remaining step is the game's own file hook, which needs a real match.
+## 2026-12-10 01:25 — a probe broke the machine it was testing
+
+`probe-failure-logs` swaps `mod-tools.exe` for `wad-make.exe` to force a build failure, then restores it from
+`mod-tools.exe.probe-bak`. It deleted that backup at startup, so a second run (or a second copy of the suite,
+which is what happened) backed up **the stub** and restored the stub. Two consequences, both real:
+
+| Symptom | Cause |
+|---|---|
+| every `mkoverlay` call printed `Packing: mkoverlay` / `src = mkoverlay` and exited 1 | `mod-tools.exe` had become `wad-make.exe` (933,888 B, no verb dispatch) |
+| `--status` said `overlay merge failed: self-merge disabled…` after builds that worked | the supported path was logged with the word "failed" |
+
+Fixes: the probe now keeps an existing backup, refuses to back up a file whose hash equals `wad-make.exe`, and
+no longer deletes the backup; the injector logs `overlay: self-merge disabled: … merging with mod-tools as usual`
+and `--status` clears a failure once a build succeeds past it (a stale failure had been telling players to check
+`leaguepath` for a day). The tool was restored (1,097,728 B) and verified by rebuilding `266/266033` to
+`Aatrox.wad.client` 106.7 MB with zero maps. Suite 25/25.
+
+Lesson, again: a probe that mutates the thing it measures has to be able to prove it put it back. Size and hash,
+not "the copy command returned".
