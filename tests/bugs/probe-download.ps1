@@ -98,6 +98,12 @@ print("fetch_enabled=%s ok=%s calls=%d lines=%d" % (ensure.PREVIEW_FETCH_ENABLED
     Check 'a missing preview does not reach the network' ($previewOut -match 'calls=0') $previewOut
     Check 'a missing preview is still not a failure' ($previewOut -match 'ok=False') $previewOut
     Check 'the player is told once, not once per skin' ($previewOut -match 'lines=1') $previewOut
+
+    # A short id is what the window shows; the catalogue keys the full one. Saying so is the fix.
+    $env:PYTHONPATH = $Root
+    $shortOut = (& $python -X utf8 -m skinlib ensure --champions $Champions --skins-root (Join-Path $scratch 'empty') --champion 236 --skin 9 2>&1) -join ' '
+    $shortOut = $shortOut.Replace((Join-Path $Root '_internal\rose-cslol\champions.json'), 'champions.json')
+    Check 'a short skin id is answered with the full one' ($shortOut -match 'try 236009') $shortOut
 }
 finally {
     if (Test-Path $scratch) { Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue }

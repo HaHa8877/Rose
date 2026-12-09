@@ -152,3 +152,26 @@ No code changed in this pass; the four probe groups that touch these claims were
 `skinlib.names`, `skinlib.patch` and `skinlib.rows` (`build\Rose\PYZ-00.toc`), and the deployed exe already constructs
 the LCU client at startup (`[WS] LCU lockfile is not ready; waiting for the client`), so the dynamic import inside
 `names.fetch` resolves in the frozen build rather than only in the source tree.
+## 2026-12-10 01:20 — the whole chain on a package nobody had downloaded yet
+
+The one thing no probe covered was a *brand new* remote package going all the way to `live`, using the
+deployed binaries rather than the source tree. Two skins on this machine had never been fetched
+(`141 Kayn 26`, `236 Lucian 9`), so `236/236009` was the test.
+
+| Step | Command | Result |
+|---|---|---|
+| which skins are missing | `rows.build_rows` over the real `%LOCALAPPDATA%\Rose\skins` | 1,965 of 1,967 on disk; the two above are the only gaps |
+| fetch through the product path | `python -X utf8 -m skinlib ensure --champions … --champion 236 --skin 236009` | exit 0, **850 ms**, `state=downloaded`, 254,197 B → `skins\236\236009\236009.fantome` |
+| build the overlay | `RoseCslol.exe --test 236 236009` | exit 0, **1,194 ms** |
+| what it wrote | `overlay-cache\236\236009` | 2 files / 86 MB: `Lucian.wad.client` 86.0 MB + `.ok`; **0 map wads** |
+| sound pairing | injector log | `40 entries read from Lucian.wad.client without unpacking it (13 audio banks)`, `built skin 9 in 189 ms (banks 71, pair 41, pack 70, verify 3)` |
+| marker | `.ok` | `{"schema":3,"eval":2,"pairState":"ok","eventsSha":"69A60AB5…","audioSha":"7DEA65AC…","gameWad":"93382711:639306831492705439"}` |
+
+Also in this pass: a short id in `skinlib ensure` (what the window shows, e.g. `9`) used to answer
+`not in the catalogue`, which is true of the key but misleading to the player — the skin is right there under
+`236009`. It now answers `not in the catalogue; the id is the full one, try 236009`, and `probe-download` asserts
+the sentence. The first version of that hint crashed on `--champion 999 --skin 999999`, because it indexed
+`catalogue.lookup(...)` without checking for `None`; the probe caught it before the build did.
+
+T042 stays open: everything up to and including `live ok` is now evidenced on a fresh package, and the only
+remaining step is the game's own file hook, which needs a real match.

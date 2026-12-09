@@ -17,7 +17,7 @@ import json
 import os
 import sys
 
-from . import cache, catalog, client, downloader, ensure, names, source
+from . import cache, catalog, client, downloader, ensure, names, rows, source
 
 
 def _snapshot(champions_json: str, root: str = None, refresh: bool = False):
@@ -83,6 +83,13 @@ def _cmd_ensure(args) -> int:
     snapshot, _store = _snapshot(args.champions, args.root)
     catalogue = ensure.Catalogue(snapshot)
     result = ensure.ensure_skin(int(args.champion), int(args.skin), args.skins_root, catalogue)
+    if not result.ok and result.state == "missing" and result.detail == "not in the catalogue":
+        # The catalogue keys skins by the full id the game uses (236009), not the short number the
+        # window shows (9). Saying so beats "not in the catalogue" when the skin is right there.
+        full = rows.full_skin_id(int(args.champion), int(args.skin))
+        found = catalogue.lookup(int(args.champion), full)
+        if full != int(args.skin) and found is not None and found[0] is not None:
+            result.detail = "not in the catalogue; the id is the full one, try %d" % full
     print(
         json.dumps(
             {
