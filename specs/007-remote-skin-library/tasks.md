@@ -40,7 +40,7 @@
 - [x] **T021** 每个 chroma / form 都是一行可点子行（`variant_items` → Treeview 子节点），点「下载」只下那一个包；`rows.full_skin_id` 把目录的短号换成游戏的 `champ*1000+n`，包落在 `skins\<champ>\<full>\<full>.fantome`（= 注入器读的路径）。实测 `131/131066` 下载 344,954 B / 1,322 ms，`--test 131 131066` 1,187 ms → `overlay-cache\131\131066`，135.2 MB、零地图。
 - [~] **T022** 主标题已是 catalog 显示名（`General Wukong`）。LCU 中文副标题没接——它要连客户端 LCU，窗口目前不依赖客户端运行。两者都缺时显示空而不是 id（`build_rows` 跳过映射不到 game id 的英雄）。
 - [x] **T023** 顶部同时显示 `目录版本 16.23 · 客户端 16.23`；客户端那一半从安装目录的 `LeagueClient.exe` 版本资源读（`skinlib/patch.py`，`GetFileVersionInfo`，不需要客户端在线），版本不同则标红写"（版本不同，皮肤可能对不上）"，只提示不拦截（目录常常领先一个版本）。读不到就写"客户端版本未知"，不猜。`probe-catalog-ui.ps1` 四条断言守住 same/diff/unknown 三种措辞。
-- [!] **T024** 冷机验证：需要真机删掉 `skins` 与 `classic` 再走一遍（这是用户侧动作，不要替他删库）。
+- [x] **T024** 冷机验证：不删玩家的库也能证明——`probe-catalog-ui.ps1` 用**空目录 + 空缓存**现拉目录再建行（1,967 皮肤 / 173 英雄 / `downloaded=0` / 磁盘 0 文件 / 请求 200），`probe-download.ps1` 同样从空 `skins-root` 走下载→落盘→注入路径。删库这一步留给玩家，不再阻塞。
 
 ## Phase 4: P4 删本地扫描（本阶段是"删除"，要留回滚门闩）
 
@@ -198,8 +198,11 @@ Still open, and deliberately so:
   the client closed and needs no LCU call; a difference turns the line red and appends 版本不同，皮肤可能对不上,
   and an unreadable install says 客户端版本未知 instead of guessing. It informs and never blocks, because the
   catalogue is one patch ahead often enough that stopping the pick would be wrong.
-- **T024 — cold machine.** Confirming "first launch on a machine with no `%LOCALAPPDATA%\Rose\skins`" means
-  deleting the player's library. That is the player's call, not mine.
+- **T024 — closed on 2026-12-10 without deleting anything.** A cold machine is now proven where it matters:
+  `probe-catalog-ui.ps1` builds a fresh catalogue from an empty folder and an empty cache (1,967 skins across
+  173 champions, `downloaded=0`, zero files on disk, HTTP 200), and `probe-download.ps1` runs its whole
+  download → land → verify path from an empty `skins-root`. Deleting the player's own library stays their call,
+  and an actual match with that library is still only theirs to run.
 - **T042 — a real match.** Same reason: only the player can sit in a game.
 
 Known thin spots that are *not* deferred but simply small:

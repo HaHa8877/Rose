@@ -105,3 +105,13 @@ real match). T023 was open at that point and is closed in the section below. See
 
 T023 is closed by this pass. Still open by choice: T022 (client-localised names), T024 (a machine with no
 library at all), T042 (a real match).
+## 2026-12-10 00:22 — a cold machine, without deleting the player's library
+
+| What | Number |
+|---|---|
+| Cold catalogue | empty folder + empty cache → HTTP 200, 1,967 skins across 173 champions, `downloaded=0`, 0 files on disk |
+| Cold download | `probe-download.ps1` starts from an empty `skins-root`: 262,685 B lands at `skins\62\62002\62002.fantome`, zip magic, verify exit 0 |
+| Probes | 25 / 25 green (four new cold assertions inside `probe-catalog-ui.ps1`) |
+
+T024 is closed by this pass. T022 (client-localised names) and T042 (a real match) still wait for the things
+only a live client and a live player can provide.

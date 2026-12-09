@@ -136,5 +136,31 @@ Check 'a package is looked for under its full id' ($null -ne $l -and $l.chroma -
 Check 'a chroma is not mistaken for its parent skin' ($null -ne $l -and $l.parent -eq $false) ("parent={0}" -f $l.parent)
 Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue
 
+# T024: a machine with no library at all. Empty folder, empty cache, catalogue fetched fresh: the
+# list must still show every skin and mark none as downloaded, so the first launch has something to
+# click instead of an empty window.
+$cold = Join-Path $env:TEMP ('catalog-cold-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force -Path (Join-Path $cold 'skins') | Out-Null
+$coldOut = Invoke-Py @"
+import json, os
+from skinlib import client, catalog, catalog_paths, rows, source
+status, body, etag = client.http_get(source.DEFAULT.catalog_url('skins'))
+ids = catalog.load_champion_ids(catalog_paths.find_champions_json())
+snap = catalog.parse_index(body, champion_ids=ids)
+root = os.path.join(r'$cold', 'skins')
+r = rows.build_rows(snap, root, ids)
+print(json.dumps({'status': status, 'summary': rows.summary(r), 'patch': snap.patch,
+                  'files_on_disk': sum(len(f) for _, _, f in os.walk(root))}))
+"@
+$cv = $null
+try { $cv = $coldOut | ConvertFrom-Json } catch { }
+Check 'a cold machine still gets a catalogue' ($null -ne $cv -and $cv.status -eq 200) $coldOut
+if ($null -ne $cv) {
+    Check 'a cold machine lists every skin' ($cv.summary.skins -ge 1900) ("{0} skins" -f $cv.summary.skins)
+    Check 'a cold machine marks nothing as downloaded' ($cv.summary.downloaded -eq 0) ("downloaded={0}" -f $cv.summary.downloaded)
+    Check 'a cold machine starts from an empty folder' ($cv.files_on_disk -eq 0) ("{0} file(s)" -f $cv.files_on_disk)
+}
+Remove-Item $cold -Recurse -Force -ErrorAction SilentlyContinue
+
 Pop-Location
 Finish $Probe $OutDir
