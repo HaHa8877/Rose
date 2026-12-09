@@ -80,7 +80,7 @@ README 给出的规模：skins 9,831（173 英雄）、rainbow 566（151 英雄�
 
 catalog 的显示名是英文（`Dark Valkyrie Diana`）。现有 `threads\utilities\skin_name_resolver.py` 走 LCU 拿内建名（中文）。
 
-取舍：**列表主标题用 catalog 名**（保证与包一一对应、不缺项），**有 LCU 中文名时作为副标题**。反过来会让"目录里有、LCU 没名字"的皮肤显示成 id。
+取舍（2026-12-10 定案）：**主标题即名字，走"客户端本地化名 > catalog 英文名"**。客户端名按补丁号缓存在 `cache/names/names-<patch>.json`，所以关着客户端也是同一种语言；缓存过期或客户端不认识这只皮肤时回落 catalog 名。**不显示 id**：行只在映射不到 game id 时才整条跳过。
 
 ## R7 — 版本错配
 
@@ -101,3 +101,8 @@ catalog 的显示名是英文（`Dark Valkyrie Diana`）。现有 `threads\utili
 3. `META\sunshine-ltk.json` 是否含必要元数据（LTK 补丁器用），若 006 的链路不读它则忽略。
 4. 同一皮肤在 `PBE/` 与 `skins/` 同时存在时的优先级。
 5. 用户点了 `chroma`（如 Diana 64 的 2/12/18…）时，是下载父皮肤包再选 chroma，还是 catalog 里有独立条目——需实测 `index.json` 的 `chromas` 是否含独立下载名。
+## R11 — 预览图没有来源（2026-12-10）
+
+旧图源 `darkseal-org/lol-skins` 已退役：`skins/<champ>/<skin>/<skin>.png`、`splash.png` 全部 404；`HaHa8877/LeagueSkins{,New}`（main 与 master）与 `Alban1911/LeagueSkins` 各命名也全部 404。包本身只有 `WAD/<Champ>.wad.client` + `META/info.json`，**没有图片**。本机仅 42 张旧图（`skins\<champ>\<full>\<full>.png`）。
+
+结论：`ensure._fetch_preview` 改成"有本地图就用，没有就不请求"，默认关闭网络取图；`ROSE_PREVIEW_FETCH=1` 保留给将来有源时。要真缩略图只有两条路：客户端在线读 `/lol-game-data/assets/v1/champion-splashes/<champ>/<skin>.jpg`，或换一个新图源。**不显示假图、不显示占位**是当前选择。

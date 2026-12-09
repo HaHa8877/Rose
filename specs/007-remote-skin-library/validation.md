@@ -135,3 +135,20 @@ The online half needs the client running; it is the same socket the plugin has u
 failure there costs the cache, never a row.
 
 Suite: **25 passed, 0 failed** (no new probe file; nine assertions were added to `probe-catalog-ui.ps1`).
+## 2026-12-10 00:52 — convergence after T022/T023/T024
+
+Read the spec against the code that shipped, not against the plan that started it.
+
+| Claim in the spec | What the code does now | Verdict |
+|---|---|---|
+| FR-011: name from `index.json`, English fallback, never an id | `skinlib.names` cache → client → catalogue English; a row is only skipped when no game id can be mapped | rewritten in `spec.md` to say so |
+| FR-008: patch mismatch warns, never blocks | `patch.describe` from the install's own exe version; red text, selectable rows | holds |
+| Out of scope: previews reuse the old logic with a new source | there is no source: every candidate 404, packages carry no image | out-of-scope note rewritten; research R11 records the evidence |
+| research R6: localised name as a *subtitle* under the catalogue name | shipped as the primary name (one label per row) | research R6 rewritten to the shipped design |
+| T042 | untouched: only the player can sit in a match | open, and it is the only open task |
+
+No code changed in this pass; the four probe groups that touch these claims were green before it and are green after
+(`probe-catalog`, `probe-catalog-ui`, `probe-download`, `probe-no-scan`). The frozen bundle carries `lcu.core.client`,
+`skinlib.names`, `skinlib.patch` and `skinlib.rows` (`build\Rose\PYZ-00.toc`), and the deployed exe already constructs
+the LCU client at startup (`[WS] LCU lockfile is not ready; waiting for the client`), so the dynamic import inside
+`names.fetch` resolves in the frozen build rather than only in the source tree.
