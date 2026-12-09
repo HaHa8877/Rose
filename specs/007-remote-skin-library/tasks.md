@@ -68,6 +68,9 @@
 - [x] **T040** 提交并推 `cslol-bridge`（token URL + 代理，完事恢复纯 URL）。
 - [x] **T041** 打安装包（先删 `_internal\rose-cslol\RoseCslol.exe.old-*`），替换 release `v1.5.10-cslol` 资产。
 - [ ] **T042** 用户实测：冷机首次下载一个皮肤 → 注入 → 对局确认皮肤与名字。
+      前半段已用部署版二进制跑通并留证（见 `validation.md` 2026-12-10 01:20：`236/236009`
+      现下 850 ms → overlay 1,194 ms / 86 MB / 0 地图 → `live ok`）；**只剩游戏内的文件 hook 与画面确认**，
+      这一步只有玩家能进。
 
 ---
 
