@@ -1112,8 +1112,11 @@ static class Injector
                     TrimUnneededMapWads(cached, modDir);
                     // Speculative work yields to a real one. This build already spent its time
                     // (mkoverlay cannot be interrupted), but the pick behind it should not have
-                    // to wait for the mirror and the marker as well.
-                    if (_idlePrefetch && _yieldToPick) {
+                    // to wait for the mirror and the marker as well. "A real one" means a pick
+                    // that is queued and not yet injected: the old test was the warm flag, and
+                    // a warm for any champion (including this one) set it, so an idle prefetch
+                    // kept cancelling itself (19:54:09 — ready, then abandoned 0.4 s later).
+                    if (_idlePrefetch && WantedKey != null && WantedKey != LastInjected) {
                         Log("overlay build for {0}/{1} abandoned: a pick is waiting", championId, skinId);
                         try { Directory.Delete(cached, true); } catch { }
                         return null;
@@ -3058,9 +3061,16 @@ static class Injector
             if (lockfile != null) champ = ChampionInSelect(lockfile);
             if (++beat % 40 == 0) Log("idle heartbeat: lockfile={0} champ={1}", lockfile ?? "none", champ);
             if (champ <= 0) { injectedFor = null; continue; }
-            var hist = ReadHistoric();
-            int skin;
-            if (!hist.TryGetValue(champ, out skin) || skin <= 0) continue;
+            // Rose writes the pick it is about to inject into pending.json before the
+            // overlay is built, while historic.json only catches up when the match ends.
+            // Read pending first: on 2026-12-09 the player picked 80001 and the bridge
+            // spent the whole match on the previous 80038, because the only skin it ever
+            // saw was the client echoing the skin Rose had forced last time.
+            int skin = ReadPendingSkin(champ);
+            if (skin <= 0 || skin % 1000 == 0) {
+                var hist = ReadHistoric();
+                if (!hist.TryGetValue(champ, out skin) || skin <= 0) continue;
+            }
             string key = champ + "/" + skin;
             if (key == injectedFor) continue;
             Enqueue(champ, skin);       // same dedupe path as the push server (R14)

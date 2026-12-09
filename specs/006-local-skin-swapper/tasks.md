@@ -426,3 +426,23 @@ harness had disabled the product.
 | FR-017 never write outside our own dirs | verified | a probe can no longer reach the live config at all; `probe-no-touch` covers the game tree |
 | Test isolation | verified | `ROSE_CONFIG` is the only way in, and only the probes set it |
 
+
+## Phase 11: The bridge injected the previous skin (2026-12-09)
+
+- [x] T064 Re-read `pending.json` in the idle loop, before `historic.json`
+  - Symptom: picked 80001, injected 80038 (`injector.log` 19:50:54 vs `rose_*.log` 19:51:03).
+  - Cause: `historic.json` is written at match end, so the loop never saw Rose's pick; the only
+    skin it received was the client echoing the previously forced one.
+  - Fix: `int skin = ReadPendingSkin(champ);` and fall back to historic only when pending is
+    empty or names a base skin.
+  - Verified: `--test 80 80001` then `overlay -> overlay-cache\80\80001`; `--sound-report 80 80001`
+    reports `state=same`, `refsHit 117/117`.
+- [x] T065 Make the idle-prefetch yield test mean "a pick is waiting"
+  - Was `if (_idlePrefetch && _yieldToPick)`, now `if (_idlePrefetch && WantedKey != null && WantedKey != LastInjected)`.
+  - Evidence: 19:54:09 `ready: pantheon skin 80001` then `build cancelled for 80/80001: a newer pick is waiting`
+    with no pick queued.
+
+| Requirement | State | Why |
+|---|---|---|
+| FR-001 the picked skin is the one injected | verified | pending.json is read first; `--test` lands the overlay on the picked id |
+| FR-006 say when a build cannot make the loading screen | verified | unchanged `ready:` line, now not cancelled by its own warm |

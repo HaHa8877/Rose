@@ -356,3 +356,32 @@ Side effect worth recording: the probe had to stop reading `config.ini` itself. 
 decoder turns the league path into mojibake (`D:\wegameapps\Ӣ������\Game`), so every `Test-Path`
 failed for a reason unrelated to the code under test. `--game-dir` was added to the injector so the
 C# side, which reads that file correctly, answers instead.
+
+## R26 - The bridge injected the previous skin (2026-12-09)
+
+The player picked Pantheon 80001 and the match ran with 80038. The log pair is unambiguous:
+
+```
+injector.log  19:50:54 | push: champ=80 skin=80038
+              19:50:56 | injected champ=80 skin=80038 in 107 ms
+rose_*.log    19:51:03 | [INJECT] cslol: pending skin 80001 (champion 80)
+              19:54:08 | [HISTORIC] Stored last injected ID 80001 for champion 80
+```
+
+The bridge had a cached overlay for 80038 from an earlier pick, the client echoed that skin
+(it still reports the skin Rose forced last time), and that echo arrived nine seconds before
+Rose's own pick did. Two defects made the echo win for the whole match:
+
+1. **Nothing re-read `pending.json`.** The idle loop decided what to enqueue from
+   `historic.json`, and that file is only written when the match ends. `ReadPendingSkin` was
+   used in exactly one place - the base-skin branch of `Enqueue` - so a non-base echo skipped
+   it. Rose's `pending.json` is the pick the pipeline is about to inject; it is the earliest
+   and most authoritative signal the bridge has. The loop now reads it first (T064).
+2. **Speculative work cancelled itself.** `BuildBaseOverlay` dropped an idle prefetch when
+   `_yieldToPick` was set, and every `WarmOverlay` (including a warm for the same champion)
+   sets it. At 19:54:09 the log reads `ready: pantheon skin 80001 ...` followed 0.4 s later by
+   `build cancelled for 80/80001: a newer pick is waiting`, with no pick waiting. The test is
+   now "is a pick queued and not yet injected" (`WantedKey != null && WantedKey != LastInjected`).
+
+Lesson: a tie-break flag is only as good as the thing it stands for. `_yieldToPick` meant
+"somebody warmed something", not "somebody is waiting", and the difference cost a whole match.
