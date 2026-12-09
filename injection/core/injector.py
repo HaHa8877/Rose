@@ -191,12 +191,10 @@ class SkinInjector:
                     details={"skin": skin_name},
                     hint="Download the skin first, or check your skins folder.",
                 )
-                avail_zip = list(skins_dir.rglob('*.zip'))
-                avail_fantome = list(skins_dir.rglob('*.fantome'))
-                avail = avail_zip + avail_fantome
+                avail = self._available_skins(skins_dir)
                 if avail:
                     log.info("[INJECT] Available skins (first 10):")
-                    for a in avail[:10]:
+                    for a in avail:
                         log.info(f"  - {a.name}")
             return None
 
@@ -422,3 +420,30 @@ class SkinInjector:
             self.overlay_manager.stop_injector("the user asked to stop injection")
         except Exception as exc:
             log.warning(f"[INJECT] cslol: could not stop the bridge on the user's request: {exc}")
+
+    def _available_skins(self, skins_dir: Path, limit: int = 10) -> List[Path]:
+        """A few package names for the log, without walking the whole library.
+
+        This runs only when a skin could not be found, and its job is a hint, not an inventory:
+        walking a library of ~2,000 packages here would cost seconds and would break the rule that
+        no regular path enumerates the library (FR-005). Two levels cover both layouts we write
+        (``<champ>/<full>.fantome`` and ``<champ>/<full>/<full>.fantome``).
+        """
+        found: List[Path] = []
+        try:
+            for entry in sorted(skins_dir.iterdir()):
+                if entry.is_dir():
+                    for child in sorted(entry.iterdir()):
+                        if child.suffix.lower() in ('.zip', '.fantome'):
+                            found.append(child)
+                        elif child.is_dir():
+                            for grandchild in sorted(child.iterdir()):
+                                if grandchild.suffix.lower() in ('.zip', '.fantome'):
+                                    found.append(grandchild)
+                elif entry.suffix.lower() in ('.zip', '.fantome'):
+                    found.append(entry)
+                if len(found) >= limit:
+                    break
+        except OSError:
+            pass
+        return found[:limit]

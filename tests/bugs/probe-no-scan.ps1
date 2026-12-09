@@ -122,7 +122,31 @@ else:
             "downloaded=$($rb.summary.downloaded) of $($rb.summary.skins)"
     }
 
-    # 4. The snapshot is a file, not a directory listing.
+    # 4. The failure diagnostics hint at a few packages instead of inventorying the library.
+    $injectorSource = Get-Content (Join-Path $Root 'injection\core\injector.py') -Raw
+    Check 'no code path walks the library for zip or fantome files' (-not ($injectorSource -match "rglob\('\*\.(zip|fantome)'\)")) `
+        'injection/core/injector.py'
+    $hintTree = Join-Path $scratch 'hint-tree'
+    New-Item -ItemType Directory -Path $hintTree -Force | Out-Null
+    1..60 | ForEach-Object {
+        $champDir = Join-Path $hintTree ("{0}" -f $_)
+        New-Item -ItemType Directory -Path $champDir -Force | Out-Null
+        Set-Content -Path (Join-Path $champDir ("{0}000.fantome" -f $_)) -Value 'x' -NoNewline
+    }
+    $hintScript = @"
+import sys, json
+sys.path.insert(0, r'$repo')
+from pathlib import Path
+from injection.core.injector import SkinInjector
+found = SkinInjector._available_skins(object(), Path(r'$hintTree'))
+print(json.dumps({'count': len(found)}))
+"@
+    $hintOut = Invoke-PyFile $hintScript 2>&1
+    $hint = $null
+    try { $hint = ($hintOut | Out-String).Trim() | ConvertFrom-Json } catch { }
+    Check 'the hint stops at ten packages' ($null -ne $hint -and $hint.count -eq 10) (($hintOut | Out-String).Trim())
+
+    # 5. The snapshot is a file, not a directory listing.
     $snapFile = Join-Path $env:LOCALAPPDATA 'Rose\cache\catalog\catalog-skins.json'
     Check 'the catalogue is read from one file' (Test-Path $snapFile) $snapFile
 }
