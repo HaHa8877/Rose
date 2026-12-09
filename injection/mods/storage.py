@@ -716,7 +716,25 @@ class ModStorageService:
         targets = normalize_target_ids(skin_ids)
         if not targets:
             raise ValueError("At least one target skin ID is required")
-        return self._add_archive(source_path, self.get_champion_dir(champion_id_int), targets)
+        added = self._add_archive(source_path, self.get_champion_dir(champion_id_int), targets)
+        self._mark_imported(added)
+        return added
+
+    @staticmethod
+    def _mark_imported(added) -> None:
+        """Protect a package the player added from the library's cache budget.
+
+        The eviction policy in skinlib/cache.py never removes a package carrying the marker;
+        without it a skin dragged in by hand could disappear the next time the budget is
+        trimmed, which is the one kind of deletion nobody asked for.
+        """
+        try:
+            from skinlib.cache import mark_imported
+            path = getattr(added, "identity_path", None)
+            if path:
+                mark_imported(path)
+        except Exception as exc:
+            log.debug(f"[MODS] Could not mark {added!r} as imported: {exc}")
 
     @staticmethod
     def manifest_entry(mod_path: Path) -> Optional[Mapping[str, object]]:

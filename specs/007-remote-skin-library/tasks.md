@@ -123,7 +123,7 @@ the UI draws a catalogue. `ui/handlers/skin_display_handler.py` never reads `ski
 list the player sees is the one the League client offers. A skin that exists upstream but is not
 in the client's list therefore cannot be reached at all. T019–T024 are the fix.
 
-### T044 (missing, HIGH) — an imported package is not marked
+### T044 (was missing, HIGH) — an imported package is not marked → closed in Phase 13
 
 `skinlib/cache.py` refuses to evict directories carrying `.imported`, but nothing writes that
 marker. A package the player drops in by hand is treated as evictable cache and can disappear
@@ -173,5 +173,5 @@ said it would be.
   the row builder runs, the whole catalogue is listed, search finds `General Wukong`, a package
   on disk is marked downloaded, the window module imports, and the tray offers the entry.
   `run-all.ps1` is at **24 probes, all green**.
-- **What is still thin.** Variants are counted, not selectable (T021); no LCU Chinese subtitle
+- **T044 closed here too.** ``import_mod_file`` now calls ``storage._mark_imported``, which writes ``skinlib.cache.IMPORTED_MARKER`` beside the package; a 1-byte budget run leaves it in place (measured).`r`n- **What is still thin.** Variants are counted, not selectable (T021); no LCU Chinese subtitle
   (T022); the patch is displayed but never compared (T023); the cold machine run is T024.

@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import shutil
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 #: Default ceiling for the package folder. One package is ~0.3–2 MB, so this is hundreds of
@@ -147,3 +148,23 @@ def as_json(packages: Sequence[PackageDir]) -> List[dict]:
         }
         for p in packages
     ]
+
+def mark_imported(package) -> bool:
+    """Say that these bytes came from the user, not from the library.
+
+    ``prune`` protects packages carrying this marker, because evicting something the player
+    dragged in themselves is not a cache decision. The marker is a file in the package folder,
+    so it survives a move of the whole ``skins`` tree and costs one stat to check.
+    """
+    try:
+        path = Path(package)
+        folder = path if path.is_dir() else path.parent
+        if not folder or not folder.is_dir():
+            return False
+        marker = folder / IMPORTED_MARKER
+        if marker.exists():
+            return True
+        marker.write_text("imported by the player\n", encoding="utf-8")
+        return True
+    except OSError:
+        return False
