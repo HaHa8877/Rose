@@ -645,7 +645,12 @@ static class Injector
     // injector to be idle, and it builds one overlay per pass: a pick that arrives mid-sweep
     // gets the machine back immediately (BuildLock is held during a build).
     static readonly HashSet<string> _prefetched = new HashSet<string>();
-
+    // Set while a hover build is waiting. The prefetcher starts nothing new and abandons the
+    // overlay it is about to write, so the pick never queues behind an idle sweep.
+    static volatile bool _yieldToPick = false;
+    // True only on the idle sweep's own thread, so a build can tell "this is speculative work
+    // nobody asked for" from "a player is hovering this champion right now".
+    [ThreadStatic] static bool _idlePrefetch;
     static void StartPrefetcher()
     {
         var th = new Thread(delegate () {
@@ -660,6 +665,7 @@ static class Injector
     static void PrefetchOne()
     {
         if (IsGameRunning()) return;
+        if (_yieldToPick) return;
         lock (QueueLock) { if (Queue.Count > 0) return; }
         string want = WantedKey;
         if (want != null && want != LastInjected) return;
@@ -671,7 +677,10 @@ static class Injector
             _prefetched.Add(key);
             string fantome = ResolveFantome(champ, skin);
             if (!File.Exists(fantome)) { Log("prefetch overlay: {0} is not downloaded yet, skipped", key); continue; }
-            string ov = BuildOverlay(champ, skin);
+            if (_yieldToPick) { Log("prefetch overlay: {0} skipped, a pick is waiting", key); return; }
+            string ov;
+            _idlePrefetch = true;
+            try { ov = BuildOverlay(champ, skin); } finally { _idlePrefetch = false; }
             if (ov != null) Log("prefetch overlay: {0} ready", key);
             return;
         }
@@ -1101,6 +1110,14 @@ static class Injector
                         return null;
                     }
                     TrimUnneededMapWads(cached, modDir);
+                    // Speculative work yields to a real one. This build already spent its time
+                    // (mkoverlay cannot be interrupted), but the pick behind it should not have
+                    // to wait for the mirror and the marker as well.
+                    if (_idlePrefetch && _yieldToPick) {
+                        Log("overlay build for {0}/{1} abandoned: a pick is waiting", championId, skinId);
+                        try { Directory.Delete(cached, true); } catch { }
+                        return null;
+                    }
                 }
                 File.WriteAllText(marker, SoundMarker.Serialize(soundState, sound.Reason, sound.EventsSha, sound.AudioSha, gkey));
 
@@ -1337,6 +1354,11 @@ static class Injector
     {
         if (championId <= 0 || _warmedOverlay == championId) return;
         _warmedOverlay = championId;
+        // A pick is waiting: let the prefetch thread finish what it has but start nothing more,
+        // so the hover build gets the build lock instead of queueing behind an idle prefetch.
+        // Measured 2026-12-08: a prefetch held the lock for 10 s, the Pyke pick then started 11 s
+        // late and needed 11.5 s more - the game had loaded by then, and that match had no skin.
+        _yieldToPick = true;
         try {
             int skin = 0;
             var hist = ReadHistoric();
@@ -1347,6 +1369,7 @@ static class Injector
             string ov = BuildOverlay(championId, skin);
             if (ov != null) Log("prefetch overlay: champion {0} skin {1} ready", championId, skin);
         } catch (Exception ex) { Log("prefetch overlay failed: {0}", ex.Message); }
+        finally { _yieldToPick = false; }
     }
 
     static string ChampionName(int championId)
