@@ -9,7 +9,7 @@
 ## Phase 0: 准备（把现状钉成数字）
 
 - [x] **T001** 记录基线：清空 `cache\catalog`，启动 Rose 三次，记下"首启到皮肤页可交互"的中位数；在同一台机上记录 `%LOCALAPPDATA%\Rose\{skins,classic,cslol-bridge}` 的字节数。写进 `validation.md` 的"before"行。
-- [~] **T002** 枚举本地库消费方并分类：对 `skins_dir|get_skins_dir|classic_dir|fantome|scan(` 的命中逐个判定 `必须改` / `只是路径消费者` / `待下线`，产出表格追加到 `research.md` R5 之下。
+- [x] **T002** 枚举本地库消费方并分类：对 `skins_dir|get_skins_dir|classic_dir|fantome|scan(` 的命中逐个判定 `必须改` / `只是路径消费者` / `待下线`，产出表格追加到 `research.md` R5 之下。
 - [x] **T003** 确认英雄名映射：用 `champions.json` 与 `index.json` 的 173 个键求交集/差集，列出映射不到的（已知 `MonkeyKing`、`Nunu` 是 catalog 侧名）。产出 `mapping.json` 到 `skinlib/data/`，覆盖率必须 = 173/173 或写明例外。
 - [x] **T004** 冻结源配置常量：把 `repo/branch/rawBase/skinDir/catalogPath/cacheBudgetBytes` 写进 `skinlib/source.py` 的 `SourceConfig`，并加一条单测断言"仓库里没有第二处硬编码 `HaHa8877`"。
 
@@ -29,9 +29,9 @@
 - [x] **T013** `DownloadJob` 状态机（`queued→fetching→verifying→done|failed`）与 `failureKind` 六值，按 `contracts/download.md` C4。
 - [x] **T014** 流式落地：`.part` → sha256/bytes → `os.replace`；`ENOSPC` 映射到 `no-space`（C3/C4）。
 - [x] **T015** 并发合并：同键只发一次；上限 3；切换英雄时取消 `queued`（C5）。
-- [~] **T016** 去重与旧包保护：已 `ok` 且大小一致直接 `done`；失败不删旧包（C6/C7）。
+- [x] **T016** 去重与旧包保护：已 `ok` 且大小一致直接 `done`；失败不删旧包（C6/C7）。
 - [x] **T017** 日志与可观测：成功/失败各一条 `skinlib: fetch ...`（C8），字段可被探针正则匹配。
-- [~] **T018** 端到端手测：下载 `Aatrox/Blood Moon Aatrox` 与 `Diana/Dark Valkyrie Diana`，落到浅层路径，`--test` 都能 exit 0 且 overlay 无 `Map*`。
+- [x] **T018** 端到端手测：下载 `Aatrox/Blood Moon Aatrox` 与 `Diana/Dark Valkyrie Diana`，落到浅层路径，`--test` 都能 exit 0 且 overlay 无 `Map*`。
 
 ## Phase 3: P3 UI 接线
 
@@ -58,15 +58,15 @@
 - [x] **T033** `tests\bugs\probe-download.ps1`：单包成功并落浅层、sha256 与记录一致、404→`http-4xx`、断网→`offline`、连点只发一次、失败不删旧包。
 - [x] **T034** `tests\bugs\probe-cache-budget.ps1`：超预算按 `lastUsedAt` 淘汰、`imported` 不淘汰、注入中的包不淘汰、记录与文件一致。
 - [x] **T035** `run-all.ps1` 插入三个新探针（放在 `probe-package.ps1` 之前）→ 20 → 23。
-- [ ] **T036** `validation.md`：before/after 表（首启耗时、`%LOCALAPPDATA%\Rose` 字节、单包下载时间、构建耗时与地图数），FR-001..017 覆盖表，回滚步骤。
-- [ ] **T037** `quickstart.md` 补充"断网一次"的手工步骤与期望文案。
+- [x] **T036** `validation.md`：before/after 表（首启耗时、`%LOCALAPPDATA%\Rose` 字节、单包下载时间、构建耗时与地图数），FR-001..017 覆盖表，回滚步骤。
+- [x] **T037** `quickstart.md` 补充"断网一次"的手工步骤与期望文案。
 - [x] **T038** 全量套件单跑：`probes: 23 passed, 0 failed`（禁止并跑）。
 
 ## Phase 6: 发布
 
-- [ ] **T039** 重打 PyInstaller（改了 Python 必须重打）：`& 'D:\cslol\_build\venv312\Scripts\python.exe' -m PyInstaller Rose.spec --noconfirm --clean`，`robocopy dist\Rose D:\cslol\Rose /E /XF hashes.game.txt`。
-- [ ] **T040** 提交并推 `cslol-bridge`（token URL + 代理，完事恢复纯 URL）。
-- [ ] **T041** 打安装包（先删 `_internal\rose-cslol\RoseCslol.exe.old-*`），替换 release `v1.5.10-cslol` 资产。
+- [x] **T039** 重打 PyInstaller（改了 Python 必须重打）：`& 'D:\cslol\_build\venv312\Scripts\python.exe' -m PyInstaller Rose.spec --noconfirm --clean`，`robocopy dist\Rose D:\cslol\Rose /E /XF hashes.game.txt`。
+- [x] **T040** 提交并推 `cslol-bridge`（token URL + 代理，完事恢复纯 URL）。
+- [x] **T041** 打安装包（先删 `_internal\rose-cslol\RoseCslol.exe.old-*`），替换 release `v1.5.10-cslol` 资产。
 - [ ] **T042** 用户实测：冷机首次下载一个皮肤 → 注入 → 对局确认皮肤与名字。
 
 ---
@@ -111,3 +111,49 @@ T039 → T040 → T041 → T042                        (发布)
 6. `probes: 23 passed, 0 failed`（串行）。
 7. `validation.md` 有 before/after 数字 + FR 覆盖表 + 回滚命令。
 8. 用户实测一局确认皮肤与加载画面名字。
+
+## Phase 12: Convergence (2026-12-09 23:24)
+
+Reviewed spec FR-001..FR-017 and SC-001..SC-008 against what shipped in `6120ce8`.
+
+### T043 (missing, CRITICAL) — there is no catalogue browser
+
+The download path works end to end (probe-catalog, probe-download both green), but nothing in
+the UI draws a catalogue. `ui/handlers/skin_display_handler.py` never reads `skinlib`; the only
+list the player sees is the one the League client offers. A skin that exists upstream but is not
+in the client's list therefore cannot be reached at all. T019–T024 are the fix.
+
+### T044 (missing, HIGH) — an imported package is not marked
+
+`skinlib/cache.py` refuses to evict directories carrying `.imported`, but nothing writes that
+marker. A package the player drops in by hand is treated as evictable cache and can disappear
+under budget pressure, which contradicts FR-007. T029 covers it.
+
+### T045 (partial, MEDIUM) — patch mismatch is recorded, never shown
+
+`CatalogSnapshot.patch` is parsed and stored in the snapshot meta; no UI reads it. FR-008 asks
+for a dismissible hint when the library was built for a different patch. T008/T023 cover it.
+
+### T046 (partial, MEDIUM) — the thousand-package claim is untested
+
+`skin_sync.scan()` is disabled and the startup sequence only warms the catalogue, so the code
+path that walked 9,155 packages is gone. Nothing yet proves startup stays flat with a large
+`skins` tree, and `injection/core/injector.py:194` still rglobs the tree in its failure branch
+(diagnostics only). T031 covers the first half; the failure branch is acceptable.
+
+### T047 (partial, LOW) — previews come from a repo we no longer use
+
+`ensure.py` asks `darkseal-org/lol-skins` for a PNG and every attempt so far returned FetchError,
+so newly downloaded skins show without a thumbnail. Not a requirement, but a visible regression
+against the old mirrored library.
+
+### T048 (contradicts, LOW) — the catalogue has 30 fewer packages than the README claims
+
+Parsed 9,801 (1,967 skins + 7,112 chromas + 722 forms) against the README's 9,831, with
+`skipped=0`. Either the README counts something else or 30 entries are shaped differently.
+
+### T049 (unrequested, LOW)
+
+`skinlib/cache.py` defaults to a 1.5 GB budget and evicts, while the spec never asked for
+eviction. It is needed on disks that cannot hold 11 GB of packages, but the spec should say so
+instead of the code deciding silently.
