@@ -202,8 +202,15 @@ Still open, and deliberately so:
 
 Known thin spots that are *not* deferred but simply small:
 
-- The preview PNGs still point at the retired `darkseal-org/lol-skins`; every fetch fails and the window shows
-  no thumbnails. The package download is unaffected, and the failure is logged, not raised.
+- The preview PNGs point at the retired `darkseal-org/lol-skins`, and the library the packages come from has
+  no `skins/<champ>/<skin>/<skin>.png` either: every path tried on 2026-12-10 answered 404, and a package
+  itself carries only `WAD/<Champ>.wad.client` + `META/info.json`, no image. `ensure._fetch_preview` now
+  reads a picture only when it is already on disk and otherwise returns immediately, so the download no
+  longer spends a guaranteed-failed round trip; `probe-download.ps1` fails if that path ever reaches the
+  network again. The window has no thumbnails because there is nothing to draw, not because the fetch fails.
+  A real thumbnail needs a source: the client's own `/lol-game-data/assets/v1/champion-splashes/<champ>/<skin>.jpg`
+  (client must be online, same trade-off as T022) or a new remote repo. `ROSE_PREVIEW_FETCH=1` re-arms the old
+  request for the day one exists.
 - `9,801` packages vs the README's `9,831`: our count is parents + chromas + forms, the README's is not stated
   the same way. `skipped=0`, so nothing was dropped during parsing.
 - `injection/core/injector.py:194` still walks the tree in its *diagnostic* failure branch. The launcher path

@@ -16,10 +16,18 @@ from typing import Dict, Optional, Tuple
 
 from . import catalog, client, downloader, source
 
-#: The repository that carries preview PNGs next to its packages. Rose has always used it for
-#: the pictures in the skin grid; the skin *packages* now come from `source.py` instead.
+#: Preview PNGs used to come from `darkseal-org/lol-skins`, and Rose asked it for a picture on
+#: every download. That repository is retired: every path under it answers 404, and so does
+#: `skins/<champ>/<skin>/<skin>.png` in the library the packages come from (all tried on
+#: 2026-12-10). A preview is therefore used when it is already on disk and nothing reaches the
+#: network for one - the pictures the old library left behind keep working, and a missing one
+#: costs nothing instead of a guaranteed round trip. `ROSE_PREVIEW_FETCH=1` re-arms the old
+#: request for the day a source exists again.
 PREVIEW_REPO = "darkseal-org/lol-skins"
 PREVIEW_RAW = "https://raw.githubusercontent.com"
+PREVIEW_FETCH_ENABLED = os.environ.get("ROSE_PREVIEW_FETCH", "").strip().lower() in ("1", "true", "yes")
+
+_preview_missing_logged = set()
 
 
 @dataclass
@@ -139,6 +147,13 @@ def _fetch_preview(champion_id: int, skin_id: int, skins_root: str, log=None) ->
     dest = os.path.join(skins_root, str(champion_id), str(skin_id), "%d.png" % skin_id)
     if os.path.isfile(dest):
         return True
+    if not PREVIEW_FETCH_ENABLED:
+        # One line per champion, not per skin: a champion has ten skins and the answer is the same.
+        if log and champion_id not in _preview_missing_logged:
+            _preview_missing_logged.add(champion_id)
+            log("[SKINLIB] no preview for %d/%d (the preview source is retired; local pictures only)"
+                % (champion_id, skin_id))
+        return False
     url = "%s/%s/main/skins/%d/%d/%d.png" % (PREVIEW_RAW, PREVIEW_REPO, champion_id, skin_id, skin_id)
     try:
         status, body, _etag = client.http_get(url)

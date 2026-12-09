@@ -1,4 +1,4 @@
-﻿# T033 / FR-005..009: a package arrives on demand, lands where the injector already looks, and
+# T033 / FR-005..009: a package arrives on demand, lands where the injector already looks, and
 # a second request costs nothing.
 #
 # The layout assertion matters most: the C# side resolves `skins\<champ>\<skin>\<skin>.fantome`
@@ -73,6 +73,31 @@ try {
     Check 'no partial files are left behind' ($parts.Count -eq 0) ($parts.Count.ToString() + ' left')
     $packages = @(Get-ChildItem $library -Recurse -Filter '*.fantome' -File -ErrorAction SilentlyContinue)
     Check 'the folder holds exactly one package' ($packages.Count -eq 1) ($packages.Count.ToString() + ' package(s)')
+
+    # T047: the preview source is retired (every path under it answers 404), so asking for a picture
+    # must not cost a round trip. The check replaces http_get with a recorder: if the preview path
+    # reaches the network at all, the recorder fires and the probe fails.
+    $preview = Join-Path $scratch 'preview_probe.py'
+    $body = @'
+import sys
+sys.path.insert(0, r"__ROOT__")
+from skinlib import client, ensure
+calls = []
+def no_network(url, *a, **k):
+    calls.append(url)
+    raise AssertionError("the preview path reached the network: " + url)
+client.http_get = no_network
+lines = []
+ok = ensure._fetch_preview(266, 266033, r"__LIB__", log=lambda m: lines.append(m))
+print("fetch_enabled=%s ok=%s calls=%d lines=%d" % (ensure.PREVIEW_FETCH_ENABLED, ok, len(calls), len(lines)))
+'@
+    $body = $body.Replace('__ROOT__', $Root).Replace('__LIB__', $library)
+    [IO.File]::WriteAllText($preview, $body, (New-Object System.Text.UTF8Encoding($false)))
+    $env:PYTHONPATH = $Root
+    $previewOut = (& $python -X utf8 $preview 2>&1) -join ' '
+    Check 'a missing preview does not reach the network' ($previewOut -match 'calls=0') $previewOut
+    Check 'a missing preview is still not a failure' ($previewOut -match 'ok=False') $previewOut
+    Check 'the player is told once, not once per skin' ($previewOut -match 'lines=1') $previewOut
 }
 finally {
     if (Test-Path $scratch) { Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue }
