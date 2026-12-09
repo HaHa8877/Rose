@@ -41,6 +41,27 @@ def _log(log, message: str) -> None:
         log.info(f"{LOG_PREFIX} {message}")
 
 
+def _classic_note(root: str) -> str:
+    """A line for the old `classic` folder: it is the player's, so we only tell them about it."""
+    folder = os.path.join(root, "classic")
+    if not os.path.isdir(folder):
+        return ""
+    total = 0
+    count = 0
+    try:
+        for dirpath, _dirnames, filenames in os.walk(folder):
+            for name in filenames:
+                try:
+                    total += os.path.getsize(os.path.join(dirpath, name))
+                    count += 1
+                except OSError:
+                    continue
+    except OSError:
+        return ""
+    if count == 0:
+        return ""
+    return "旧布局皮肤 classic：%d 个文件，%.0f MB（可以手动删除，不影响皮肤库）" % (count, total / (1024 * 1024))
+
 class CatalogWindow:
     """One window, reused. `open()` shows it; the tray keeps a reference."""
 
@@ -145,6 +166,9 @@ class CatalogWindow:
         self._status = ttk.Label(footer, text="")
         self._status.pack(side="left")
         self._action = ttk.Button(footer, text="下载", command=self._on_use_or_download)
+        note = _classic_note(os.path.dirname(self.skins_root))
+        if note:
+            ttk.Label(footer, text=note, foreground="#666").pack(side="right")
         self._action.pack(side="right")
 
         self._fill_champions()

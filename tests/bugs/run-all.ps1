@@ -31,6 +31,7 @@ $probes = @(
     # 4 GB folder used to do — it answers, a package arrives on demand, and the folder stays small.
     'probe-catalog.ps1',
     'probe-catalog-ui.ps1',
+    'probe-no-scan.ps1',
     'probe-download.ps1',
     'probe-cache-budget.ps1',
     'probe-package.ps1',
