@@ -1,4 +1,4 @@
-<#
+﻿<#
 004 US1: a skin only sounds right when its events bank and its audio bank are a pair -
 every media id the events bank asks for must exist in the audio bank next to it. This probe
 judges the *built overlay*, not the intention: it unpacks the champion wad the game will
@@ -74,14 +74,21 @@ foreach ($p in $pairs) {
     }
 
     $overlay = Join-Path $BridgeDir ("overlay-cache\{0}\{1}\DATA\FINAL\Champions\{2}.wad.client" -f $champ, $skin, (Get-Culture).TextInfo.ToTitleCase($p.Name))
-    $before = 0
-    if (Test-Path $logPath) { $before = (Get-Content $logPath).Count }
+    # Lines are matched by timestamp, not by line count: the running injector appends to the same
+    # file, so a count taken before the run can land in the middle of our own output.
+    $t0 = (Get-Date).AddSeconds(-2)
     & $exe --test $champ $skin | Out-Null
     # The injector writes its log from its own process, so the last line can land a moment after
     # --test returns. Poll for the line that proves the build instead of reading once.
     $tail = @()
     for ($i = 0; $i -lt 20; $i++) {
-        if (Test-Path $logPath) { $tail = @(Get-Content $logPath | Select-Object -Skip $before) }
+        if (Test-Path $logPath) {
+            $tail = @(Get-Content $logPath -Tail 200 | Where-Object {
+                if ($_ -match '^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)') {
+                    [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd HH:mm:ss', $null) -ge $t0
+                } else { $false }
+            })
+        }
         if (($tail -join "`n") -match 'soundfix: (paired|base audio is already|cached)|overlay cache hit|overlay merge failed') { break }
         Start-Sleep -Milliseconds 250
     }
@@ -128,7 +135,10 @@ foreach ($p in $pairs) {
 
     # A cached overlay prints "overlay cache hit" instead of "paired", and that is fine: the
     # marker is what proves the pair behind the cache, and it is checked below.
-    $saidPair = $tailText -match 'soundfix: (paired|base audio is already|cached)|overlay cache hit'
+    # Only lines that name this pair count: other runs land in the same second, and a blanket
+    # match would pass on a neighbour's work.
+    $mine = $tail | Where-Object { $_ -match ("{0}/{1}|champ={0} skin={1}|skin {2}\b" -f $champ, $skin, [int]($skin % 1000)) }
+    $saidPair = (($mine -join "`n") -match 'soundfix: (paired|base audio is already|cached)|overlay cache hit')
     $detail = if ($tailText.Length -gt 160) { $tailText.Substring(0, 160) } else { $tailText }
     Check ("{0} logged what it did" -f $tag) $saidPair $detail
 
