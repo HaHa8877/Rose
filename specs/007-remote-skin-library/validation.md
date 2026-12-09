@@ -74,3 +74,19 @@ Measured on this machine, Windows, live patch 16.23, `HaHa8877/LeagueSkinsNew` a
 | 窗口 | `ui\catalog_window.py` 可导入、可打开（托盘 `Skin Library`） |
 | 探针 | `probe-catalog-ui.ps1` 14/14；`run-all.ps1` **24 passed, 0 failed** |
 | 仍未做 | 变体可选下载、LCU 中文副标题、patch 比对提示、冷机验证 |
+## 2026-12-09 23:59 — the catalogue is selectable, and the suite knows it
+
+| What | Number |
+|---|---|
+| Catalogue rows | 1,967 skins across 173 champions; 7,112 chromas + 722 forms are now their own selectable rows |
+| Rows already on disk | 1,965 / 1,967 (the window asked for short ids before; the library stores full ids) |
+| Row build | 31.8 ms for 1,967 rows |
+| Chroma download | `131/131066` 344,954 B / 1,322 ms, lands at `skins\131\131066\131066.fantome` |
+| That chroma injected | `--test 131 131066` exit 0 / 1,187 ms → `Diana.wad.client` 135.2 MB, **0 map wads** |
+| Startup with 1,000 packages on disk | `SkinSync.scan()` → `found=0`, 0.0 ms; dashboard answers instant; catalogue read from one file |
+| Probes | **25 / 25 green** (`probe-no-scan.ps1` is new) |
+| Installer | 25,228,162 B, sha256 `846269b5e7943745fa3fb2f997d6992c9a4ef3beb0b78fa0ba19e1eaae91446e` |
+| Installed footprint | `Rose.exe` 5,372,039 B; `rose-cslol` 8 files (5.99 MB index instead of the 223 MB table) |
+
+Still not proven, by choice: T022 (client-localised names), T023 (patch comparison), T024 (a machine with no
+library at all), T042 (a real match). See Phase 14 in `tasks.md` for why each one waits.

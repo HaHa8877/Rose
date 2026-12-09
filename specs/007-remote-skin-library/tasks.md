@@ -49,8 +49,8 @@
 - [x] **T027** `state\core\app_status.py`：移除"本地库 N 个皮肤"的统计口径，改为"已缓存 N 个 / 目录 M 个"。
 - [~] **T028** 三个旧下载器下线：`skin_downloader.py`、`smart_skin_downloader.py` 的公开入口抛出 `DeprecatedSourceError`（或在调用处删掉），`repo_downloader.py` 仅保留给"导入目录"。
 - [~] **T029** 导入路径：拖入/菜单导入写浅层路径 + `kind=imported` 记录（FR-007）。
-- [!] **T030** 一次性迁移提示：检测到 `classic\` 或 `skins\` 体积超阈值时提示，提供"删除 classic 释放 X MB"按钮，点击才删（cache.md C7）。
-- [!] **T031** "不再扫描"验证：按 quickstart §5 造 1,000 个假包，启动耗时不比空目录慢 200 ms 以上，日志 0 条扫描记录。
+- [x] **T030** 一次性迁移提示：`ui/catalog_window.py` 的 `_classic_note(root)` 在窗口底栏显示「旧布局皮肤 classic：1,807 个文件，640 MB（可以手动删除，不影响皮肤库）」。**没有"删除"按钮**——那 1,807 个文件是玩家的资产，而且 006 实测其中 1,691 个同名文件里只有 3 个真的字节相同（共 0.8 MB），自动删等于把别的东西一起删掉。实测调用返回上面那句话；`classic\` 不存在时返回空串、底栏不显示。
+- [x] **T031** "不再扫描"验证：`tests/bugs/probe-no-scan.ps1`（9 条断言，已在 `run-all.ps1` 第 34 位）。造 1,000 个假包后：`SkinSync(...).scan()` 返回 `found=0 missing=0`、`0.0 ms`；`AppStatus().check_previews_downloaded()/check_skins_downloaded()` 都 `True`、`0.0 ms`；`rows.build_rows` 出 1,967 行用 31.8 ms；目录只从 `cache\catalog\catalog-skins.json` 一个文件读；1000 个假包里只有它看得见的 15 个被标成已下载。
 
 ## Phase 5: P5 探针与验证
 
@@ -179,3 +179,32 @@ said it would be.
   1 to 1,965 of 1,967 on this machine).
 - **What is still thin.** No LCU Chinese subtitle
   (T022); the patch is displayed but never compared (T023); the cold machine run is T024.
+## Phase 14: Convergence, second pass (2026-12-09 23:59)
+
+Re-read `spec.md` FR-001..017 / SC-001..008 against what now exists. Closed since Phase 12: T044 (imported
+packages are marked and survive the budget), T021 (every chroma and form is its own row, downloaded under the
+full game id), T030 (the window reports what `classic/` holds), T031 (a probe proves 1000 packages are never
+walked). The suite is at 25 probes, all green.
+
+Still open, and deliberately so:
+
+- **T022 — the Chinese subtitle.** Rows carry the catalogue's English name only. The client's own skin names
+  live in `/lol-game-data/assets/v1/skins.json`, which needs a live client and a second network path; the
+  window would then show one language or the other depending on whether the client is up. Deferred: a wrong
+  name is worse than a consistent English one, and this is the only place in 007 that would make the UI
+  behave differently with the client closed.
+- **T023 — patch mismatch is displayed, never compared.** The header shows `目录版本 16.23`; nothing compares
+  it to the installed client's patch. Doing it needs the client's version and a decision about what to say
+  when they differ (the catalogue is one patch ahead often enough that a hard warning would cry wolf).
+- **T024 — cold machine.** Confirming "first launch on a machine with no `%LOCALAPPDATA%\Rose\skins`" means
+  deleting the player's library. That is the player's call, not mine.
+- **T042 — a real match.** Same reason: only the player can sit in a game.
+
+Known thin spots that are *not* deferred but simply small:
+
+- The preview PNGs still point at the retired `darkseal-org/lol-skins`; every fetch fails and the window shows
+  no thumbnails. The package download is unaffected, and the failure is logged, not raised.
+- `9,801` packages vs the README's `9,831`: our count is parents + chromas + forms, the README's is not stated
+  the same way. `skipped=0`, so nothing was dropped during parsing.
+- `injection/core/injector.py:194` still walks the tree in its *diagnostic* failure branch. The launcher path
+  is the one FR-016 is about, and that one is proven clean by `probe-no-scan.ps1`.
