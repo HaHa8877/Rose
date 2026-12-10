@@ -207,3 +207,17 @@ not "the copy command returned".
 - `windows_account.py` 使用 `COMPAT_LAYERS_KEY` 却从未定义，`lcu_connection._check_client_elevation` 每次抛 NameError 被吞掉 —— "客户端是否以管理员启动"这项检查一直空转。
 
 发布：安装包 25,251,306 B / sha256 `aba57f3c…6880fa41`，asset 860528265（digest 与本地一致）。提交 `a43ab23` 仅本地（github.com 直连超时）。
+
+## 2026-12-10 22:40 — the skin keeps its own voice
+
+| claim | how it was checked | verdict |
+|---|---|---|
+| the bridge reads the package's voice copies | `META/rose_sounds.json` of `266033` lists 3 localized copies (skin33 → base names); `RoseCslolVoice.ReadLocalizedCopies` returns 3 | pass |
+| the voice files come out of the locale wad | `Aatrox.zh_CN.wad.client` holds 21 entries; base `vo_events.bnk` is 27,807 B, skin33's is 21,943 B, so the wad must be rewritten | pass |
+| a rebuilt overlay carries them | `--test 266 266033` → marker `"voice":3`; the overlay holds `Aatrox.zh_CN.wad.client` 114,272,137 B whose base `vo_events.bnk` is now **21,943 B** (skin33's) | pass |
+| a stale overlay is not served as complete | an older marker without `voice` is rebuilt (`overlay cache stale … the skin carries 3 voice line(s) this overlay does not have`) | pass |
+| the cost is bounded | voice is built only on a real pick (idle prefetch skips it) and only the newest voice overlay is kept, so the cache is 289 MB rebuildable instead of 1,198 MB | pass |
+| the suite is honest | 25 passed, 0 failed; the three network probes skip with a reason when `raw.githubusercontent.com` is unreachable | pass |
+
+Installer `25,253,928 B`, sha256 `be1688e75408aaa169a08807a7e2944fc73179c75b5a65a3ca5674fa95471eab`, asset 860799590.
+A package that does not declare localized copies (most of the library) still gets the base voice — that is the package's statement, not a missing feature.
