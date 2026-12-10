@@ -31,6 +31,10 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 TOKEN_USER_CLASS = 1
 TOKEN_INTEGRITY_LEVEL_CLASS = 25
 UAC_POLICY_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+# Where Windows keeps the per-program "run as administrator" checkbox.  Both the
+# HKCU and the HKLM copy are read because the checkbox writes HKCU for the
+# current user and HKLM when "change for all users" was used.
+COMPAT_LAYERS_KEY = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers"
 
 REPORT_CODE = "WINDOWS_ADMIN_SHELL"
 

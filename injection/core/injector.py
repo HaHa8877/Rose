@@ -5,6 +5,7 @@ CSLOL Skin Injector
 Handles the actual skin injection using CSLOL tools
 """
 
+import re
 import sys
 import time
 import shutil
@@ -102,6 +103,8 @@ class SkinInjector:
         self.classic_resolver = ZipResolver(self.classic_dir)
         self.mod_manager = ModManager(self.mods_dir)
         self.process_manager = ProcessManager()
+        # Why the library could not hand us a package, for the report below.
+        self._library_note: Optional[str] = None
         # cslol bridge: the LTK Manager injection leg is replaced by our own
         # injector, so no LTK install checks are involved anywhere.
         self.overlay_manager = CslolOverlayManager(self.tools_dir, self.mods_dir, self.game_dir, self.process_manager)
@@ -152,6 +155,80 @@ class SkinInjector:
         self.last_injection_timing = self.overlay_manager.last_injection_timing
         return result
     
+    def _library_ids(self, skin_name: str, chroma_id: int, champion_id: int) -> Optional[tuple]:
+        """The (champion, full skin) pair the library keys on, if we can tell."""
+        if not champion_id:
+            return None
+        candidate = chroma_id
+        if not candidate and skin_name:
+            match = re.search(r"(\d+)$", str(skin_name).strip())
+            if match:
+                candidate = int(match.group(1))
+        if not candidate:
+            return None
+        skin_id = int(candidate)
+        if skin_id <= 0 or skin_id % 1000 == 0:
+            # a base skin is the game's own model: the library has no package
+            return None
+        return int(champion_id), skin_id
+
+    def _library_package(
+        self, skin_name: str, chroma_id: int, champion_id: int
+    ) -> Optional[Path]:
+        """Ask the skin library for a package this PC has never downloaded.
+
+        Until this existed the resolver only ever looked at the files already on
+        the disk, so a skin the library *does* have still failed with "not found
+        on your PC" (spec 007, US1).
+        """
+        ids = self._library_ids(skin_name, chroma_id, champion_id)
+        if ids is None:
+            return None
+        champ_id, skin_id = ids
+        self._library_note = None
+        try:
+            from ..overlay import cslol_manager as cslol
+            from skinlib import ensure as skinlib_ensure
+
+            catalogue = cslol._remote_catalogue()
+        except Exception as exc:
+            log.debug(f"[SKINLIB] the library is unavailable: {exc}")
+            return None
+        if catalogue is None:
+            return None
+        try:
+            log.info(f"[INJECT] skin {skin_id} is not on disk; asking the library for it")
+            result = skinlib_ensure.ensure_skin(
+                champ_id, skin_id, str(self.zips_dir), catalogue, log=log.info
+            )
+        except Exception as exc:
+            log.warning(f"[SKINLIB] could not prepare skin {skin_id}: {exc}")
+            return None
+        if result.ok and result.path:
+            log.info(
+                f"[SKINLIB] downloaded skin {skin_id} (champion {champ_id}) "
+                f"in one pass: {result.bytes} bytes"
+            )
+            return Path(result.path)
+        if result.state == "missing":
+            self._library_note = result.detail or "not in the catalogue"
+            log.info(f"[SKINLIB] skin {skin_id} is not in the library catalogue ({self._library_note})")
+        elif result.state == "failed":
+            log.warning(
+                f"[SKINLIB] 皮肤下载失败 skin={skin_id} 原因={result.failure_kind} ({result.detail})"
+            )
+        return None
+
+    def _missing_message(self, skin_name: str, classic: bool) -> str:
+        if classic:
+            return "Injection failed: this skin has no Rift Classic version on your PC."
+        if self._library_note:
+            return (
+                "Injection failed: this skin is not in the skin library "
+                f"({self._library_note})."
+            )
+        return "Injection failed: skin file not found on your PC."
+
     def prepare_skin_mods(
         self,
         skin_name: str,
@@ -169,6 +246,7 @@ class SkinInjector:
         countdown leaves the reporting to the injection).
         """
         resolver, skins_dir = self.zip_resolver, self.zips_dir
+        self._library_note = None
         if classic:
             skin_name, chroma_id, champion_id = self._classic_library_ids(skin_name, chroma_id, champion_id)
             resolver, skins_dir = self.classic_resolver, self.classic_dir
@@ -180,16 +258,22 @@ class SkinInjector:
             base_skin_name = ' '.join(skin_name.split()[:-1])
 
         zp = resolver.resolve_zip(skin_name, chroma_id, base_skin_name, champion_name, champion_id)
+        if not zp and not classic:
+            zp = self._library_package(skin_name, chroma_id, champion_id)
         if not zp:
             log.error(f"[INJECT] Skin '{skin_name}' not found in {skins_dir}")
             if report:
                 report_issue(
                     "SKIN_ZIP_NOT_FOUND",
                     "error",
-                    "Injection failed: skin file not found on your PC."
-                    if not classic else "Injection failed: this skin has no Rift Classic version on your PC.",
-                    details={"skin": skin_name},
-                    hint="Download the skin first, or check your skins folder.",
+                    self._missing_message(skin_name, classic),
+                    details={"skin": skin_name, "library": self._library_note or ""},
+                    hint=(
+                        "This skin is not in the skin library; pick another one from "
+                        "the Skin Library window."
+                        if self._library_note
+                        else "Download the skin first, or check your skins folder."
+                    ),
                 )
                 avail = self._available_skins(skins_dir)
                 if avail:

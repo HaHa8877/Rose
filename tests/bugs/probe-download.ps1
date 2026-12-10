@@ -1,4 +1,4 @@
-# T033 / FR-005..009: a package arrives on demand, lands where the injector already looks, and
+﻿# T033 / FR-005..009: a package arrives on demand, lands where the injector already looks, and
 # a second request costs nothing.
 #
 # The layout assertion matters most: the C# side resolves `skins\<champ>\<skin>\<skin>.fantome`
@@ -104,6 +104,27 @@ print("fetch_enabled=%s ok=%s calls=%d lines=%d" % (ensure.PREVIEW_FETCH_ENABLED
     $shortOut = (& $python -X utf8 -m skinlib ensure --champions $Champions --skins-root (Join-Path $scratch 'empty') --champion 236 --skin 9 2>&1) -join ' '
     $shortOut = $shortOut.Replace((Join-Path $Root '_internal\rose-cslol\champions.json'), 'champions.json')
     Check 'a short skin id is answered with the full one' ($shortOut -match 'try 236009') $shortOut
+
+    # A skin the library does not have must say so, not "not found on your PC".
+    $report = Join-Path $scratch 'report.py'
+    $body = @'
+import sys
+sys.path.insert(0, r"__ROOT__")
+from injection.core.injector import SkinInjector
+inj = SkinInjector.__new__(SkinInjector)
+inj._library_note = None
+print("full=%r" % (inj._library_ids("skin_106038", None, 106),))
+print("base=%r" % (inj._library_ids("skin_106", None, 106),))
+inj._library_note = "not in the catalogue"
+print("msg=%s" % inj._missing_message("skin_106038", False))
+'@
+    $body = $body.Replace('__ROOT__', $Root)
+    [IO.File]::WriteAllText($report, $body, (New-Object System.Text.UTF8Encoding($false)))
+    $env:PYTHONPATH = $Root
+    $reportOut = (& $python -X utf8 $report 2>&1) -join ' '
+    Check 'the library id is read off the skin name' ($reportOut -match 'full=\(106, 106038\)') $reportOut
+    Check 'a base skin is not asked of the library' ($reportOut -match 'base=None') $reportOut
+    Check 'a skin the library lacks is named as such' ($reportOut -match 'not in the skin library') $reportOut
 }
 finally {
     if (Test-Path $scratch) { Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue }
