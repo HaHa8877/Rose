@@ -14,7 +14,9 @@ param(
 )
 
 . (Join-Path $PSScriptRoot '_common.ps1')
+if (-not (Test-CatalogueReachable)) { Skip-Probe 'download' $OutDir 'raw.githubusercontent.com is unreachable, so this run proves nothing about the code' }
 
+# The catalogue lives on the network; offline the code cannot be judged from this run.
 Write-Host 'probe: download'
 
 $python = 'D:\cslol\_build\venv312\Scripts\python.exe'
@@ -41,11 +43,28 @@ try {
     Check 'the fetch reports what it did' ($null -ne $first.json) $first.raw
     if ($null -eq $first.json) { Finish 'download' $OutDir; exit 1 }
     Check 'the first call downloaded it' ($first.json.state -eq 'downloaded') ("state=" + $first.json.state)
-    Check 'it has a plausible size' ([int]$first.json.bytes -gt 10KB) ("$($first.json.bytes) B")
+    # (the package shape is checked below, once the file is on disk)
 
     $dest = Join-Path $library ("{0}\{1}\{1}.fantome" -f $Champion, $Skin)
     Check 'it landed on the path the injector reads' (Test-Path $dest) $dest
     Check 'the reported path is that path' ($first.json.path -eq $dest) $first.json.path
+    # The source repository has been regenerated with much smaller packages (a Wukong skin is
+    # 6.8 KB now: a stub wad plus META), so size alone is no longer evidence. What matters is
+    # that it is a whole package the injector can open.
+    $zipOk = $false
+    $zipDetail = 'not opened'
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop | Out-Null
+        $zip = [IO.Compression.ZipFile]::OpenRead($dest)
+        try {
+            $names = @($zip.Entries | ForEach-Object { $_.FullName })
+            $wads = @($names | Where-Object { $_ -like 'WAD/*.wad.client' })
+            $meta = @($names | Where-Object { $_ -eq 'META/info.json' })
+            $zipOk = ($wads.Count -ge 1 -and $meta.Count -eq 1 -and [int]$first.json.bytes -gt 2KB)
+            $zipDetail = ('{0} B, {1} entr(ies), wads={2}, info={3}' -f $first.json.bytes, $names.Count, $wads.Count, $meta.Count)
+        } finally { $zip.Dispose() }
+    } catch { $zipDetail = $_.Exception.Message }
+    Check 'it is a whole package (a wad and META/info.json)' $zipOk $zipDetail
 
     $bytes = [IO.File]::ReadAllBytes($dest)
     Check 'it is a zip, not an error page' ($bytes.Length -ge 4 -and $bytes[0] -eq 0x50 -and $bytes[1] -eq 0x4B) ('magic=' + [BitConverter]::ToString($bytes[0..3]))

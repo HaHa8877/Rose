@@ -167,8 +167,9 @@ class SkinInjector:
         if not candidate:
             return None
         skin_id = int(candidate)
-        if skin_id <= 0 or skin_id % 1000 == 0:
-            # a base skin is the game's own model: the library has no package
+        if skin_id <= 0 or skin_id % 1000 == 0 or skin_id < 1000:
+            # a base skin is the game's own model: the library has no package for it.
+            # `skin_106` (no full id) is the champion's default skin, not skin 106 of it.
             return None
         return int(champion_id), skin_id
 

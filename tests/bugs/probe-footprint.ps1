@@ -109,7 +109,7 @@ Check ("{0}/{1} still pairs its sound" -f $Champion, $Skin) (($null -ne $repO) -
 # name match matches different versions of the same skin. Reporting the library separately keeps
 # the number honest instead of hiding assets inside a cache budget.
 $rose = Join-Path $env:LOCALAPPDATA 'Rose'
-function Measure-Mb([string]$path) {
+function Measure-Mb([string]$path, [switch]$SkipLinks) {
     # The cache moved to whichever drive had room (EnsureCacheOnRoomiestDrive), so overlay-cache
     # and live are junctions. Measuring them as "0 MB" would be the exact self-deception this
     # probe exists to catch, so follow each link to its target and count there.
@@ -119,7 +119,7 @@ function Measure-Mb([string]$path) {
         if ($item.LinkType) {
             $target = $null
             try { $target = @($item.Target)[0] } catch { }
-            if ($target -and (Test-Path $target)) {
+            if (-not $SkipLinks -and $target -and (Test-Path $target)) {
                 $linked = @(Get-ChildItem $target -Recurse -File -Force -ErrorAction SilentlyContinue)
                 if ($linked.Count -gt 0) { $total += ($linked | Measure-Object Length -Sum).Sum }
             }
@@ -132,8 +132,22 @@ function Measure-Mb([string]$path) {
     }
     return [math]::Round($total / 1MB, 1)
 }
-$cacheMb = Measure-Mb (Join-Path $rose 'cslol-bridge')
+# live/ holds hard links to the overlay in cache, so those bytes are already counted there.
+# Counting them twice made a 590 MB cache read as 1,198 MB and hid the real growth.
+function Get-HardLinkCopiesMb($dir) {
+    $extra = 0
+    if (-not (Test-Path $dir)) { return 0 }
+    foreach ($f in @(Get-ChildItem $dir -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+        $lines = @(& fsutil.exe hardlink list $f.FullName 2>$null)
+        if ($lines.Count -le 1) { $extra += $f.Length }
+    }
+    return [math]::Round($extra / 1MB, 1)
+}
+$bridgeDir = Join-Path $rose 'cslol-bridge'
+$cacheRawMb = Measure-Mb $bridgeDir -SkipLinks
+$liveCopiesMb = Get-HardLinkCopiesMb (Join-Path $bridgeDir 'live')
+$cacheMb = $cacheRawMb - $liveCopiesMb
 $libraryMb = (Measure-Mb (Join-Path $rose 'skins')) + (Measure-Mb (Join-Path $rose 'classic'))
-Check ("the rebuildable cache is under {0} MB" -f $MaxWorkingMB) ($cacheMb -le $MaxWorkingMB) ("{0} MB rebuildable; the skin library is {1} MB" -f $cacheMb, $libraryMb)
+Check ("the rebuildable cache is under {0} MB" -f $MaxWorkingMB) ($cacheMb -le $MaxWorkingMB) ("{0} MB rebuildable ({1} MB on disk, {2} MB of live links counted once); the skin library is {3} MB" -f $cacheMb, $cacheRawMb, $liveCopiesMb, $libraryMb)
 
 Finish 'probe-footprint' $OutDir

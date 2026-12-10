@@ -13,7 +13,9 @@ param(
 )
 
 . (Join-Path $PSScriptRoot '_common.ps1')
+if (-not (Test-CatalogueReachable)) { Skip-Probe 'catalog-ui' $OutDir 'raw.githubusercontent.com is unreachable, so this run proves nothing about the code' }
 
+# The catalogue lives on the network; offline the code cannot be judged from this run.
 $Probe = 'catalog-ui'
 Write-Host "== $Probe ==" -ForegroundColor Cyan
 
@@ -176,10 +178,10 @@ if ($null -ne $nm) {
     Check 'a skin the client does not know keeps its English name' ($nm.kept -eq $true) ("kept={0}" -f $nm.kept)
     Check 'localised names change no rows' ($nm.rows -eq $true) ("rows equal={0}" -f $nm.rows)
 }
-$namesCli = & $Python -X utf8 -m skinlib names --user-data $nameScratch --patch 16.23 2>&1
+$namesCli = & $Python -X utf8 -m skinlib names --user-data $nameScratch --patch 16.23 2>$null
 $namesCliText = ($namesCli | Out-String).Trim()
 Check 'the CLI reports the cache it has' ($namesCliText -match '"count": 2') $namesCliText
-$namesLive = & $Python -X utf8 -m skinlib names --user-data (Join-Path $nameScratch 'live') --patch 16.23 --fetch 2>&1
+$namesLive = & $Python -X utf8 -m skinlib names --user-data (Join-Path $nameScratch 'live') --patch 16.23 --fetch 2>$null
 $namesLiveText = ($namesLive | Out-String).Trim()
 Check 'asking a closed client is reported, not raised' ($namesLiveText -match '"state": "unavailable"') $namesLiveText
 Remove-Item $nameScratch -Recurse -Force -ErrorAction SilentlyContinue

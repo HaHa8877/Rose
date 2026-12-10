@@ -970,6 +970,14 @@ static class Injector
         // overlay was built from the previous one; its banks no longer match what the game
         // will load, so an overlay keyed to the old file must be rebuilt.
         string gkey = SoundMarker.GameWadKey(GameWadPath(championId));
+        // An overlay built before voice lines existed looks perfectly complete: same champion
+        // wad, same sound pair. Only the count of voice instructions tells them apart.
+        int voiceWant = VoiceFix.ReadLocalizedCopies(Path.Combine(Work, "mods", "rose_" + skinId)).Count;
+        if (voiceWant > 0 && ReadOverlayVoice(marker) != voiceWant) {
+            try { if (File.Exists(marker)) File.Delete(marker); } catch { }
+            Log("overlay cache stale champ={0} skin={1}: the skin carries {2} voice line(s) this overlay does not have, rebuilding",
+                championId, skinId, voiceWant);
+        }
         if (CacheMatches(marker, cached, skinId, gkey)) {
             string state, reason, markerGame;
             SoundMarker.TryRead(marker, out state, out reason, out markerGame);
@@ -987,7 +995,7 @@ static class Injector
                         File.Delete(marker);
                         Log("overlay cache stale champ={0} skin={1}: the sound pair is complete now, rebuilding", championId, skinId);
                     } else {
-                        File.WriteAllText(marker, SoundMarker.Serialize(got, again.Reason, again.EventsSha, again.AudioSha, gkey));
+                        WriteOverlayMarker(marker, got, again.Reason, again.EventsSha, again.AudioSha, gkey, ReadOverlayVoice(marker));
                         Log("overlay cache hit champ={0} skin={1} (sound {2}: {3})", championId, skinId, got, again.Reason);
                         return cached;
                     }
@@ -1053,6 +1061,13 @@ static class Injector
                 NormaliseModWad(modDir, championId, skinId);
                 SoundPair sound;
                 string soundState = ApplySoundFix(modDir, championId, skinId, out sound);
+                // Voice lines are a second, separate mechanism: they live in the locale wad,
+                // and the mod only records which paths to swap. Idle prefetch skips them -
+                // the wad is ~100-200 MB, and a speculative build should not pay for it.
+                int voiceCount = 0;
+                int voiceFiles = 0;
+                string voiceState = "skipped";
+                if (!_idlePrefetch) voiceState = ApplyVoiceFix(modDir, championId, skinId, out voiceCount, out voiceFiles);
 
                 string game = FindGameDir();
                 if (game == null) { Log("game dir not found (check leaguepath in %LOCALAPPDATA%\\Rose\\config.ini)"); return null; }
@@ -1079,6 +1094,10 @@ static class Injector
                     string snd = Path.Combine(SoundModDir(skinId), "WAD", ChampionName(championId) + ".wad.client");
                     if (File.Exists(snd)) modWads.Add(snd);
                 }
+                if (voiceState == "ok" && Directory.Exists(VoiceModDir(skinId))) {
+                    string[] voiced = Directory.GetFiles(Path.Combine(VoiceModDir(skinId), "WAD"), "*.wad.client");
+                    foreach (string v in voiced) modWads.Add(v);
+                }
 
                 string mergeError;
                 string merged = BuildChampionOverlay(game, championId, cached, modWads, out mergeError);
@@ -1104,6 +1123,7 @@ static class Injector
                     }
                     string modList = modName;
                     if (soundState == "ok" && Directory.Exists(SoundModDir(skinId))) modList += "/" + SoundModName(skinId);
+                    if (voiceState == "ok" && Directory.Exists(VoiceModDir(skinId))) modList += "/" + VoiceModName(skinId);
                     int rc = RunTool(ModTools, string.Format(
                         "mkoverlay mods \"{0}\" --game:\"{1}\" --mods:{2} --noTFT --ignoreConflict",
                         cached, game, modList), Work, 300);
@@ -1134,7 +1154,7 @@ static class Injector
                         return null;
                     }
                 }
-                File.WriteAllText(marker, SoundMarker.Serialize(soundState, sound.Reason, sound.EventsSha, sound.AudioSha, gkey));
+                WriteOverlayMarker(marker, soundState, sound.Reason, sound.EventsSha, sound.AudioSha, gkey, voiceState == "ok" ? voiceCount : 0);
 
                 // Rose still reads injection\overlay in a few places; point that path at
                 // the freshly built overlay instead of copying 100+ MB every build.
@@ -2036,6 +2056,129 @@ static class Injector
 
     static string SoundModDir(int skinId) { return Path.Combine(Work, "mods", SoundModName(skinId)); }
 
+    static string VoiceModName(int skinId) { return "voicefix_" + skinId; }
+    static string VoiceModDir(int skinId) { return Path.Combine(Work, "mods", VoiceModName(skinId)); }
+
+    // Voice lines are addressed by path, so a mod that swaps the model to skin 33 keeps
+    // playing skin 0's lines until the "to" paths carry the skin's own audio. The mod says
+    // which paths in META/rose_sounds.json; this turns that into a wad holding only the
+    // replaced entries, which mkoverlay then merges into the game's locale wad.
+    static string ApplyVoiceFix(string modDir, int championId, int skinId, out int copies, out int files)
+    {
+        copies = 0; files = 0;
+        try {
+            var list = VoiceFix.ReadLocalizedCopies(modDir);
+            copies = list.Count;
+            if (copies == 0) return "none";
+            if (skinId % 1000 <= 0) return "none";
+            string champ = ChampionName(championId);
+            string game = FindGameDir();
+            if (champ == null || game == null) {
+                LogSoundFailureOnce(skinId, "voicefix: cannot read voice lines for skin {0}: the game folder is unknown", skinId % 1000);
+                return "failed";
+            }
+            if (!File.Exists(WadMake)) {
+                LogSoundFailureOnce(skinId, "voicefix: wad-make.exe is missing, so skin {0} keeps the base voice lines", skinId % 1000);
+                return "failed";
+            }
+
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            string stage = Path.Combine(Work, "voicestage_" + skinId);
+            if (Directory.Exists(stage)) Directory.Delete(stage, true);
+            string wadName; int written; long bytes; string error;
+            if (!VoiceFix.Stage(game, champ, list, stage, out wadName, out written, out bytes, out error)) {
+                try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } catch { }
+                DropVoiceMod(skinId);
+                LogSoundFailureOnce(skinId, "voicefix: left skin {0} on the base voice lines: {1}", skinId % 1000, error);
+                return "failed";
+            }
+
+            string tmpWad = Path.Combine(Work, "voicebuild_" + skinId + "_" + wadName);
+            if (File.Exists(tmpWad)) File.Delete(tmpWad);
+            int mk = RunTool(WadMake, "\"" + stage + "\" \"" + tmpWad + "\"", stage);
+            try { Directory.Delete(stage, true); } catch { }
+            if (mk != 0 || !File.Exists(tmpWad)) {
+                try { if (File.Exists(tmpWad)) File.Delete(tmpWad); } catch { }
+                DropVoiceMod(skinId);
+                LogSoundFailureOnce(skinId, "voicefix failed: wad-make exited {0} while packing {1}", mk, wadName);
+                return "failed";
+            }
+
+            // Re-read the product: a wad whose entries do not name the paths the game asks
+            // for would mount fine and change nothing.
+            using (var built = WadArchive.Open(tmpWad)) {
+                if (built == null) {
+                    DropVoiceMod(skinId);
+                    try { File.Delete(tmpWad); } catch { }
+                    LogSoundFailureOnce(skinId, "voicefix: the packed wad for skin {0} is not readable, dropping it", skinId % 1000);
+                    return "failed";
+                }
+                int seen = 0;
+                foreach (var copy in list) {
+                    if (built.Contains(PathHash.Of(VoiceFix.Normalise(copy.To)))) seen++;
+                }
+                if (seen != list.Count) {
+                    DropVoiceMod(skinId);
+                    try { File.Delete(tmpWad); } catch { }
+                    LogSoundFailureOnce(skinId, "voicefix: the packed wad for skin {0} holds {1} of {2} voice entries, dropping it",
+                        skinId % 1000, seen, list.Count);
+                    return "failed";
+                }
+            }
+
+            string dir = VoiceModDir(skinId);
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            string wadDir = Path.Combine(dir, "WAD");
+            Directory.CreateDirectory(wadDir);
+            File.Move(tmpWad, Path.Combine(wadDir, wadName));
+            Directory.CreateDirectory(Path.Combine(dir, "META"));
+            File.WriteAllText(Path.Combine(dir, "META", "info.json"),
+                "{\"Author\":\"Rose\",\"Description\":\"voice lines\",\"Name\":\"voicefix\",\"Version\":\"1\"}",
+                new UTF8Encoding(false));
+            files = written;
+            LogSoundOnce(skinId, "voicefix: skin {0} takes {1} voice file(s) from {2} ({3:N0} KB, {4} ms)",
+                skinId % 1000, written, wadName, bytes / 1024, clock.ElapsedMilliseconds);
+            return "ok";
+        } catch (Exception ex) {
+            LogSoundFailureOnce(skinId, "voicefix failed: {0}", ex.Message);
+            return "failed";
+        }
+    }
+
+    static void DropVoiceMod(int skinId)
+    {
+        try {
+            string dir = VoiceModDir(skinId);
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        } catch { }
+    }
+
+    static void WriteOverlayMarker(string marker, string state, string reason, string eventsSha, string audioSha, string gameWad, int voice)
+    {
+        string json = SoundMarker.Serialize(state, reason, eventsSha, audioSha, gameWad);
+        if (voice > 0) {
+            int end = json.LastIndexOf('}');
+            if (end > 0) json = json.Substring(0, end) + ",\"voice\":" + voice + "}";
+        }
+        File.WriteAllText(marker, json);
+    }
+
+    static int ReadOverlayVoice(string marker)
+    {
+        try {
+            if (!File.Exists(marker)) return 0;
+            string json = File.ReadAllText(marker, Encoding.UTF8);
+            string key = "\"voice\":";
+            int at = json.IndexOf(key, StringComparison.Ordinal);
+            if (at < 0) return 0;
+            at += key.Length;
+            int end = at;
+            while (end < json.Length && (char.IsDigit(json[end]))) end++;
+            int value;
+            return int.TryParse(json.Substring(at, end - at), out value) ? value : 0;
+        } catch { return 0; }
+    }
+
     // A cslol mod is a folder with META/info.json plus wads whose file names match wads
     // the game already ships; the champion wad is the one that carries the audio banks.
     static void WriteSoundMod(string champ, int skinId, string wadPath)
@@ -2127,6 +2270,22 @@ static class Injector
         } catch (Exception ex) { Log("cache prune: could not delete {0} ({1})", dir, ex.Message); }
     }
 
+    // An overlay built for a skin that carries its own voice lines also holds a full copy of
+    // the champion's locale wads (ChampName.zh_CN.wad.client and friends), which is 100-200 MB
+    // on top of the champion archive. Those cannot share the normal budget: only the newest one
+    // stays and the rest are rebuilt when that skin is picked again.
+    static bool HasVoice(string dir)
+    {
+        try {
+            string champions = Path.Combine(dir, "DATA", "FINAL", "Champions");
+            if (!Directory.Exists(champions)) return false;
+            foreach (string file in Directory.GetFiles(champions, "*.wad.client")) {
+                if (Path.GetFileName(file).Split('.').Length >= 4) return true;
+            }
+        } catch { }
+        return false;
+    }
+
     static void PruneCaches()
     {
         long freed = 0;
@@ -2160,8 +2319,15 @@ static class Injector
             // 106 MB (Aatrox) to 204 MB (Ahri), and a cache budget that can be met by a single
             // unlucky champion is not a budget. Bytes first, KeepOverlays only as a hard ceiling.
             long spent = 0;
+            bool voiceKept = false;
+            const long VoiceOverlayBytes = 260L * 1024 * 1024;
             foreach (string dir in overlays) {
                 long size = DirSize(dir);
+                if (HasVoice(dir)) {
+                    if (voiceKept) { DropDir(ref freed, ref count, dir); continue; }
+                    voiceKept = true;
+                    if (size <= VoiceOverlayBytes) { spent += size; continue; }
+                }
                 if (spent + size <= OverlayBudgetBytes) { spent += size; continue; }
                 DropDir(ref freed, ref count, dir);
             }

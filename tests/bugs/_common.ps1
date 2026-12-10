@@ -5,6 +5,11 @@ $ErrorActionPreference = 'Stop'
 # (936 here), which turns "英雄联盟" into mojibake and makes every path it reads look wrong. Fixed here
 # once, because every probe parses JSON that can contain a game path.
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
+# Under 'Stop', PowerShell 5.1 turns any stderr line from a child process into a terminating
+# error. python writes an urllib3 InsecureRequestWarning whenever it goes through the local
+# proxy, which made probe-catalog-ui fail with 36 checks and 0 failures. Silence warnings at
+# the source instead of weakening the error setting.
+$env:PYTHONWARNINGS = 'ignore'
 if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
 $BridgeDir = Join-Path $env:LOCALAPPDATA 'Rose\cslol-bridge'
 $InjectorCandidates = @(
@@ -41,11 +46,6 @@ function Clear-ToolHolders {
     Start-Sleep -Milliseconds 300
     return (@(Get-Process RoseCslol, Rose -ErrorAction SilentlyContinue).Count -eq 0)
 }
-function Skip-Probe([string]$Probe, [string]$Why) {
-    Write-Host ("  SKIP  " + $Why)
-    Write-Host ("probe: {0} SKIPPED" -f $Probe)
-    exit 0
-}
 
 function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
     [void]$script:Results.Add([pscustomobject]@{ Name = $Name; Ok = $Ok; Detail = $Detail })
@@ -63,4 +63,33 @@ function Finish([string]$Probe, [string]$OutDir) {
     $text | Set-Content $file -Encoding UTF8
     Write-Host ("  -> {0}" -f $file)
     if ($bad.Count) { exit 1 } else { exit 0 }
+}
+
+# A probe that needs the catalogue must not fail because the internet is down: an offline run
+# proves nothing about the code. Report it as a skip so the green count stays honest about what
+# was actually exercised.
+function Test-CatalogueReachable([int]$TimeoutMs = 5000) {
+    $url = 'https://raw.githubusercontent.com/HaHa8877/LeagueSkinsNew/main/index.json'
+    try {
+        $req = [Net.HttpWebRequest]::Create($url)
+        $req.Timeout = $TimeoutMs
+        $req.ReadWriteTimeout = $TimeoutMs
+        $req.Method = 'HEAD'
+        $req.Proxy = [Net.WebRequest]::DefaultWebProxy
+        $resp = $req.GetResponse()
+        $code = [int]$resp.StatusCode
+        $resp.Close()
+        return ($code -ge 200 -and $code -lt 400)
+    } catch {
+        Write-Host ("  (catalogue not reachable: {0})" -f $_.Exception.Message)
+        return $false
+    }
+}
+function Skip-Probe([string]$Probe, [string]$OutDir, [string]$Why) {
+    Write-Host ("  [SKIP] {0} - {1}" -f $Probe, $Why)
+    if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Force -Path $OutDir | Out-Null }
+    $file = Join-Path $OutDir ("{0}-skip.txt" -f $Probe)
+    @("probe=$Probe", "SKIP $Why", "summary: 0 checks, 0 failed (skipped)") | Set-Content $file -Encoding UTF8
+    Write-Host ("  -> {0}" -f $file)
+    exit 0
 }

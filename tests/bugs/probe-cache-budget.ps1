@@ -11,7 +11,9 @@ param(
 )
 
 . (Join-Path $PSScriptRoot '_common.ps1')
+if (-not (Test-CatalogueReachable)) { Skip-Probe 'cache-budget' $OutDir 'raw.githubusercontent.com is unreachable, so this run proves nothing about the code' }
 
+# The catalogue lives on the network; offline the code cannot be judged from this run.
 Write-Host 'probe: cache budget'
 
 $python = 'D:\cslol\_build\venv312\Scripts\python.exe'
