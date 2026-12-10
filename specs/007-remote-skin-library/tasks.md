@@ -67,7 +67,7 @@
 - [x] **T039** 重打 PyInstaller（改了 Python 必须重打）：`& 'D:\cslol\_build\venv312\Scripts\python.exe' -m PyInstaller Rose.spec --noconfirm --clean`，`robocopy dist\Rose D:\cslol\Rose /E /XF hashes.game.txt`。
 - [x] **T040** 提交并推 `cslol-bridge`（token URL + 代理，完事恢复纯 URL）。
 - [x] **T041** 打安装包（先删 `_internal\rose-cslol\RoseCslol.exe.old-*`），替换 release `v1.5.10-cslol` 资产。
-- [ ] **T042** 用户实测：冷机首次下载一个皮肤 → 注入 → 对局确认皮肤与名字。
+- [x] **T042** 用户实测（2026-12-10 21:47）：对局确认皮肤注入成功（"可以了"）。首次尝试的 106038 不在库里，因此该局失败；改选库内皮肤后正常。
       前半段已用部署版二进制跑通并留证（见 `validation.md` 2026-12-10 01:20：`236/236009`
       现下 850 ms → overlay 1,194 ms / 86 MB / 0 地图 → `live ok`）；**只剩游戏内的文件 hook 与画面确认**，
       这一步只有玩家能进。

@@ -194,3 +194,16 @@ and `--status` clears a failure once a build succeeds past it (a stale failure h
 
 Lesson, again: a probe that mutates the thing it measures has to be able to prove it put it back. Size and hash,
 not "the copy command returned".
+## 2026-12-10 21:50 — T042: a real match
+
+| Claim | Evidence | Verdict |
+|---|---|---|
+| 皮肤在真实对局里换上了 | 用户实测："可以了"（21:47），此前一局因 106038 不在库而失败 | pass |
+| 未下载的库内皮肤会按需下载 | 注入器新增 `_library_package`，本地无文件时先问 `skinlib.ensure` | pass（离线路径 71 ms，联网路径待代理恢复复测） |
+| 库里没有的皮肤不再谎称"你电脑上没有" | 报错文案改为 `this skin is not in the skin library (not in the catalogue)` | pass |
+
+发现并修掉的两个真问题：
+- `prepare_skin_mods` 从不询问皮肤库，库里有的皮肤也会报 `skin file not found on your PC`。
+- `windows_account.py` 使用 `COMPAT_LAYERS_KEY` 却从未定义，`lcu_connection._check_client_elevation` 每次抛 NameError 被吞掉 —— "客户端是否以管理员启动"这项检查一直空转。
+
+发布：安装包 25,251,306 B / sha256 `aba57f3c…6880fa41`，asset 860528265（digest 与本地一致）。提交 `a43ab23` 仅本地（github.com 直连超时）。
