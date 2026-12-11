@@ -35,15 +35,29 @@ $probes = @(
     'probe-download.ps1',
     'probe-cache-budget.ps1',
     'probe-package.ps1',
+    # 008: the update playbook's own two read-only commands
+    'probe-update-status.ps1',
+    'probe-update-check.ps1',
     # last on purpose: it starts and stops the app to watch its sockets
     'probe-no-egress.ps1'
 )
+# 这些探针测的是**我们的构建**（C# 桥、皮肤库、注入器）。这台机器装的是作者官方版
+# （`_internal` 里没有 rose-cslol）时它们必然全红——那不是回归，是环境不对。
+# 假绿不行，假红也不行，所以 skip 并说清原因。
+$standalone = @('probe-package.ps1', 'probe-update-status.ps1', 'probe-update-check.ps1', 'probe-no-egress.ps1')
+$productOk = Test-Path (Join-Path $Root '_internal\rose-cslol\champions.json')
+$skipped = 0
 $outDir = Join-Path $PSScriptRoot 'out'
 if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir | Out-Null }
 $pass = 0; $fail = 0
 foreach ($p in $probes) {
     $path = Join-Path $PSScriptRoot $p
     if (-not (Test-Path $path)) { Write-Host "skip $p (missing)"; continue }
+    if (-not $productOk -and ($standalone -notcontains $p)) {
+        $skipped++
+        Write-Host ("skip {0,-30} our build is not installed here" -f $p)
+        continue
+    }
     $log = Join-Path $outDir ($p -replace '\.ps1$', '.txt')
     & powershell -NoProfile -ExecutionPolicy Bypass -File $path -Root $Root *> $log
     if ($LASTEXITCODE -eq 0) {
@@ -57,5 +71,5 @@ foreach ($p in $probes) {
             Select-Object -First 6 | ForEach-Object { Write-Host ("     " + $_.Line) }
     }
 }
-Write-Host ("probes: {0} passed, {1} failed" -f $pass, $fail)
+Write-Host ("probes: {0} passed, {1} failed, {2} skipped" -f $pass, $fail, $skipped)
 if ($fail -gt 0) { exit 1 } else { exit 0 }
