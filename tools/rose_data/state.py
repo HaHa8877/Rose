@@ -84,6 +84,31 @@ def free_bytes(path: Path) -> int:
             probe = probe.parent
 
 
+UPGRADE_WINDOW_S = 120
+
+
+def upgrading(final_dir: Path) -> Optional[str]:
+    """客户端正在往 `DATA\\FINAL` 写字时返回一句说明，否则 None。
+
+    判据只有一条：某个 wad 的 mtime 落在最近 120 秒内。升级中的客户端会成批
+    重写这些 wad，而平时它们只在打补丁那一刻变；用 mtime 是因为要判的是"文件
+    正在变"，不是"数据是否新鲜"（后者按 FR-007 走内容哈希）。
+    """
+    import time
+
+    if not final_dir.exists():
+        return None
+    now = time.time()
+    for path in final_dir.glob("*.wad.client"):
+        try:
+            age = now - path.stat().st_mtime
+        except OSError:
+            continue
+        if age < UPGRADE_WINDOW_S:
+            return "%s was written %.0f s ago" % (path.name, age)
+    return None
+
+
 @dataclass
 class RunState:
     last_run: Optional[str]

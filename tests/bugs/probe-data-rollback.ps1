@@ -78,7 +78,7 @@ try {
     $goodHash = (Reset-Batch -Content $goodText)
     $expected = (Get-FileHash (Join-Path $fake 'data-backup\20260101-000001\files\skin_ids.json') -Algorithm SHA256).Hash
     [IO.File]::WriteAllText($table, '{"broken":true}', $utf8)
-    $a = Invoke-RoseData @('rollback')
+    $a = Invoke-RoseData @('rollback', '--allow-running')
     $aLines = @($a.Out) + @($a.Err)
     Check 'a rollback of a damaged file exits 0' ($a.Code -eq 0) ("exit=$($a.Code)")
     Check 'a rollback says how many files matched' (
@@ -88,7 +88,7 @@ try {
 
     # B. 目标被删掉 -> 从备份重建。
     Remove-Item $table -Force
-    $b = Invoke-RoseData @('rollback')
+    $b = Invoke-RoseData @('rollback', '--allow-running')
     Check 'a rollback rebuilds a file that is gone' (
         ($b.Code -eq 0) -and (Test-Path $table)) ("exit=$($b.Code) exists=$(Test-Path $table)")
     Check 'the rebuilt file carries the backed-up bytes' (
@@ -98,19 +98,19 @@ try {
     [void](Reset-Batch -Content $goodText -CorruptManifest)
     $badBatch = Join-Path $fake 'data-backup\20260101-000001\files\skin_ids.json'
     [IO.File]::WriteAllText($badBatch, '{"tampered":true}', $utf8)
-    $c = Invoke-RoseData @('rollback')
+    $c = Invoke-RoseData @('rollback', '--allow-running')
     $cLines = @($c.Out) + @($c.Err)
     Check 'a backup that no longer matches its own hash is reported' (
         ($cLines -join "`n") -match 'differs \(expected') (($cLines | Where-Object { $_ -match 'differs' }) -join ' / ')
     Check 'a mismatched backup exits 10, not 0' ($c.Code -eq 10) ("exit=$($c.Code)")
 
     # D. 指定一个不存在的批次 -> 明确拒绝，并指向 status。
-    $d = Invoke-RoseData @('rollback', '--batch', '20990101-000000')
+    $d = Invoke-RoseData @('rollback', '--batch', '20990101-000000', '--allow-running')
     $dLines = @($d.Out) + @($d.Err)
     Check 'a named batch that does not exist is refused with exit 3' ($d.Code -eq 3) ("exit=$($d.Code)")
     Check 'the refusal names what to do about it' (
         ($dLines -join "`n") -match 'rollback after the first write') 'reason present'
-    $dj = Invoke-RoseData @('rollback', '--batch', '20990101-000000', '--json')
+    $dj = Invoke-RoseData @('rollback', '--batch', '20990101-000000', '--json', '--allow-running')
     $djDoc = $null
     try { $djDoc = ($dj.Out -join "`n") | ConvertFrom-Json } catch { $djDoc = $null }
     Check 'the report points at status instead of guessing' (
@@ -119,7 +119,7 @@ try {
 
     # E. 一次都没备份过 -> 也是拒绝，而不是把报告写成成功。
     Remove-Item (Join-Path $fake 'data-backup') -Recurse -Force -ErrorAction SilentlyContinue
-    $e = Invoke-RoseData @('rollback')
+    $e = Invoke-RoseData @('rollback', '--allow-running')
     Check 'a rollback with no backup at all is refused' ($e.Code -eq 3) ("exit=$($e.Code)")
 }
 finally {

@@ -70,6 +70,9 @@ $env:ROSE_DATA = $fake
 $gameFinal = 'D:\wegameapps\英雄联盟\Game\DATA\FINAL'
 $gameBefore = Get-Signature $gameFinal
 $tableBefore = (Get-FileHash $zhTable -Algorithm SHA256).Hash
+# SC-006: is the program itself still byte-identical after we ran? Only the read paths run
+# here, so any change would mean we wrote to the installation by accident.
+$exeBefore = Get-ExecutableDigest
 
 $human = Invoke-RoseData @('status')
 $all = @($human.Out) + @($human.Err)
@@ -114,6 +117,9 @@ try {
 
     Check 'status does not rewrite the skin table it read' (
         (Get-FileHash $zhTable -Algorithm SHA256).Hash -eq $tableBefore) 'sha256 unchanged'
+
+    Check 'status leaves the program itself untouched' (
+        (Get-ExecutableDigest) -eq $exeBefore) $exeBefore
 
     $json = Invoke-RoseData @('status', '--json')
     $parsed = $null

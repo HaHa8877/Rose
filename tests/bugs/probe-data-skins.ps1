@@ -72,9 +72,12 @@ $seedHash = (Get-FileHash $table -Algorithm SHA256).Hash
 $seedBytes = (Get-Item $table).Length
 $oldData = $env:ROSE_DATA
 $env:ROSE_DATA = $fake
+# SC-006: this probe is the one that actually writes, so it is the one that has to prove
+# the write landed in the data folder and nowhere near Rose.exe or _internal.
+$exeBefore = Get-ExecutableDigest
 
 try {
-    $dry = Invoke-RoseData @('refresh', '--locale', 'zh_CN', '--dry-run')
+    $dry = Invoke-RoseData @('refresh', '--locale', 'zh_CN', '--dry-run', '--allow-running')
     $dryLines = @($dry.Out) + @($dry.Err)
     Check 'a dry run exits 0' ($dry.Code -eq 0) ("exit=$($dry.Code)")
     Check 'a dry run finds entries the local table lacks' ((Get-Added $dryLines) -gt 0) ("added=$(Get-Added $dryLines)")
@@ -83,7 +86,7 @@ try {
         ((Get-FileHash $table -Algorithm SHA256).Hash -eq $seedHash)) 'table sha256 unchanged'
     Check 'a dry run leaves no backup behind' (-not (Test-Path (Join-Path $fake 'data-backup'))) 'no backup folder'
 
-    $real = Invoke-RoseData @('refresh', '--locale', 'zh_CN', '--force')
+    $real = Invoke-RoseData @('refresh', '--locale', 'zh_CN', '--force', '--allow-running')
     $realLines = @($real.Out) + @($real.Err)
     Check 'a real run exits 0' ($real.Code -eq 0) ("exit=$($real.Code)")
     Check 'a real run writes the table' ((Get-Item $table).Length -gt $seedBytes) (
@@ -116,7 +119,10 @@ try {
     Check 'the table keeps the shape Rose already reads' (
         $text.StartsWith('{') -and $text -match '(?m)^  "1000": ') 'object with two-space indent'
 
-    $again = Invoke-RoseData @('refresh', '--locale', 'zh_CN')
+    Check 'the write leaves the program itself untouched' (
+        (Get-ExecutableDigest) -eq $exeBefore) $exeBefore
+
+    $again = Invoke-RoseData @('refresh', '--locale', 'zh_CN', '--allow-running')
     Check 'a second run on unchanged sources writes nothing' (
         ((@($again.Out) + @($again.Err)) -join "`n") -notmatch 'wrote \d+ file') ("exit=$($again.Code)")
 }

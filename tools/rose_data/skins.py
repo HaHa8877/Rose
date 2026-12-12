@@ -98,6 +98,8 @@ class TableDiff:
     changed: int = 0
     kept: int = 0
     dropped_in_source: list = field(default_factory=list)   # 客户端有、源没有
+    added_ids: list = field(default_factory=list)            # 源有、客户端没有
+    newer_than_client: list = field(default_factory=list)    # 源新增、补丁号新过客户端
     table: Dict[int, str] = field(default_factory=dict)
     source_locale: str = ""
 
@@ -118,6 +120,7 @@ class TableDiff:
             "kept": self.kept,
             "total": self.total,
             "client_only": len(self.dropped_in_source),
+            "newer_than_client": len(self.newer_than_client),
         }
 
 
@@ -133,6 +136,7 @@ def diff(local: Dict[int, str], source: Dict[int, SkinEntry], locale_dir: str) -
         table[skin_id] = name
         if skin_id not in local:
             result.added += 1
+            result.added_ids.append(skin_id)
         elif local[skin_id] != name:
             result.changed += 1
         else:
@@ -147,6 +151,32 @@ def diff(local: Dict[int, str], source: Dict[int, SkinEntry], locale_dir: str) -
 
     result.table = table
     return result
+
+
+def mark_newer(diffed: TableDiff, content_patch: str, client_patch: str) -> List[int]:
+    """把"源里新增、且源补丁号新过客户端"的条目挑出来（Edge Case 4）。
+
+    数据源比客户端新时，新增的那些 id 客户端根本不认识：写进表里无害（客户端
+    会忽略），但必须让人看见"这些是给还没更新到的客户端准备的"，而不是当成
+    "补丁后新皮肤已经可用"。判据是补丁号，不是猜。
+    """
+    def parts(value: str):
+        """补丁号按数字段比较："16.9" 要比 "16.10" 小，字符串比较会反过来。"""
+        out = []
+        for piece in (value or "").strip().split("."):
+            try:
+                out.append(int(piece))
+            except ValueError:
+                out.append(-1)
+        return tuple(out)
+
+    if not content_patch or not client_patch:
+        return []
+    if parts(content_patch) <= parts(client_patch):
+        return []
+    newer = sorted(diffed.added_ids)
+    diffed.newer_than_client = newer
+    return newer
 
 
 def serialise(table: Dict[int, str]) -> str:

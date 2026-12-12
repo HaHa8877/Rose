@@ -93,3 +93,28 @@ function Skip-Probe([string]$Probe, [string]$OutDir, [string]$Why) {
     Write-Host ("  -> {0}" -f $file)
     exit 0
 }
+
+# SC-006 / FR-001: every run must leave the program itself alone. Hash the executable and
+# every native binary under _internal so a probe can prove "nothing changed" instead of
+# asserting it. Only a few dozen files, so calling it twice per probe stays cheap.
+function Get-ExecutableDigest([string]$RoseHome = 'D:\cslol\Rose') {
+    if (-not (Test-Path $RoseHome)) { return 'absent' }
+    $parts = New-Object System.Collections.ArrayList
+    $exe = Join-Path $RoseHome 'Rose.exe'
+    if (Test-Path $exe) {
+        [void]$parts.Add(('Rose.exe|{0}|{1}' -f (Get-Item $exe).Length, (Get-FileHash $exe -Algorithm SHA256).Hash))
+    }
+    $internal = Join-Path $RoseHome '_internal'
+    if (Test-Path $internal) {
+        Get-ChildItem $internal -Recurse -File -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -in '.exe', '.dll', '.pyd' } |
+            Sort-Object FullName |
+            ForEach-Object {
+                [void]$parts.Add(('{0}|{1}|{2}' -f $_.FullName.Substring($internal.Length), $_.Length,
+                                  (Get-FileHash $_.FullName -Algorithm SHA256).Hash))
+            }
+    }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($parts -join [Environment]::NewLine)))
+    return ('{0} files, {1}' -f $parts.Count, ([BitConverter]::ToString($hash)).Replace('-', '').ToLowerInvariant())
+}

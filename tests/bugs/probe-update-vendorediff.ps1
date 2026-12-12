@@ -115,7 +115,13 @@ $strays = @($planned | Where-Object { $p = $_; -not (@($whitelist | Where-Object
 Check 'nothing outside the whitelist is proposed' ($strays.Count -eq 0) ($strays -join ', ')
 
 $after = Get-WorktreeState
-Check 'the dry run leaves the worktree exactly as it was' ($after -eq $before) $(if ($after -eq $before) { 'unchanged' } else { 'changed' })
+$delta = @()
+if ($after -ne $before) {
+    $delta = @(Compare-Object ($before -split "`n") ($after -split "`n") | ForEach-Object {
+        "$($_.SideIndicator) $($_.InputObject)"
+    })
+}
+Check 'the dry run leaves the worktree exactly as it was' ($after -eq $before) $(if ($after -eq $before) { 'unchanged' } else { $delta -join ' | ' })
 
 # 真写路径：在一个临时仓库里自证（把当前文件标成 OLD，ref 上是 NEW，写完必须读到 NEW）。
 $tmpRepo = Join-Path $env:TEMP ('rose-vendor-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))

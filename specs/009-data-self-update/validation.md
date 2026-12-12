@@ -13,7 +13,7 @@
 | SC-003 21 语言全建 ≤60 s | **达成** | 8 线程并发：`--force --dry-run` **18.3 s**（含 `status`）；首次串行实现是 62.6 s，因此改成并发 |
 | SC-004 回滚逐字节一致 | **达成** | `probe-data-rollback`：`restored 1 file(s), 1 match, 0 differ` + 还原后 sha256 等于备份时的 sha256 |
 | SC-005 过期项必须可见 | **达成** | `status` 在 fixture 上退 4 并报 `tables=21 fresh=2 stale=0 missing=19`；`slots` 在池子不行时退 4 并给 `slots --rebuild --allow-install-dir` |
-| SC-006 不修改任何可执行文件 | **达成** | `probe-data-status` 逐个数 `DATA\FINAL` 33 个 wad 的 size+mtime 前后不变；`probe-data-slots` 比 `Global.wad.client` 的 `size|mtime` 不变；`vendor-diff` 只动白名单里的 14 个 `.py` |
+| SC-006 不修改任何可执行文件 | **达成** | `_common.ps1` 的 `Get-ExecutableDigest` 对 `Rose.exe` + `_internal` 下 108 个 `.exe/.dll/.pyd` 做 size+sha256：`probe-data-status` 与 `probe-data-skins` 各断言一次前后一致（`108 files, a86b9cf3…`）；`probe-data-status` 另数 `DATA\FINAL` 33 个 wad 的 size+mtime 不变；`probe-data-slots` 比 `Global.wad.client` 的 `size|mtime` 不变 |
 | SC-007 源不可达仍给完整报告并非零退出 | **部分** | `--all-locales` 里 `en` 曾 404：其余 20 个照常完成，报 `1 failed` 并退 6（FR-009 没被单点拖垮）。离线整体不可达只由 `probe-data-skins` 的 skip 守卫覆盖，没有构造"全源不可达 + 仍出完整报告"的真场景 |
 
 ## 二、探针
@@ -92,3 +92,23 @@ $py = 'D:\cslol\_build\venv312\Scripts\python.exe'
 
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\bugs\run-all.ps1
 ```
+
+## 六、Converge 之后的补丁（2026-12-12 20:25）
+
+`/speckit-converge` 找到九条缺口（F1–F9，写在 `tasks.md` 的 Phase 7）。本轮修完 F1–F6 里能离线验证的部分：
+
+| 缺口 | 修法 | 证据 |
+|---|---|---|
+| F1 `contradicts` FR-015 | `_gate` 加 `need_game_closed`，`cmd_refresh` / `cmd_slots` / `cmd_rollback` 全过闸；越过要 `--allow-running` 且日志写明 | Rose 在跑时 `refresh` → `exit 8` + `retry: close Rose and the client…`；加 `--allow-running` → `exit 0` 且打 `writing anyway because --allow-running was given` |
+| F2 `missing` SC-006 | `_common.ps1` 新增 `Get-ExecutableDigest`（108 个 `.exe/.dll/.pyd` 的 size+sha256，303 ms） | status / skins 两个探针新增断言：`108 files, a86b9cf3…` 前后一致 |
+| F3 `partial` US3-AC3 | `_gate(..., check_residual=True)`：未完成批次先拒（`exit 5`）并指向 `rollback`；`rollback` 自己不查（它是解药） | 残批 fixture：`refresh` → `exit 5` + `retry: rollback`；`rollback` → `restored 1 file(s), 1 match, 0 differ` 且补上 `completed_at`；再 `refresh` → `exit 0` |
+| F4 `missing` Edge Case 1 | `state.upgrading(final_dir)`：`DATA\FINAL\*.wad.client` 的 mtime 落在 120 s 内即"正在升级"，排在游戏闸门**之前**（升级时其它判断都不可信） | `--game` 指向刚写的 fixture wad → `exit 5` + `Global.wad.client was written 0 s ago`；真实目录（wad 都旧）不误报 |
+| F5 `missing` Edge Case 4 | `skins.mark_newer(table, content_patch, client_patch)`：源新增且源补丁号新过客户端的 id 单列 `newer_than_client`，日志说明"客户端会忽略直到更新"，报告出 `stale` + 一条 `manual` | `16.99>16.24` 标 3 条；`16.24==16.24`、`16.23<16.24`、`16.9<16.10`、缺号都不标 |
+| F6 `partial` FR-017 | refresh / slots 的 `report.item` 带上 `detail="<file>, <bytes> B, backup=<batch>"` | `--json` 里该项可见 |
+
+顺手抓到并修掉两个真 bug：
+
+- `rollback` 报 `-1 match`：`matched = restored - len(problems)`，而 `problems` 可以多于 `restored`。改成只数带 ` differs (` 的行。
+- **回滚成功后闸门永久锁死**：`backup.restore()` 从不调 `batch.complete()`，manifest 永远缺 `completed_at` ⇒ `residual()` 永远 `interrupted` ⇒ 每次 `refresh` 都退 5。修在 `cmd_rollback`：`problems` 为空时补 `complete()`。
+
+仍未做（与第五节同一批）：T039 真重建、T040 `--all-locales` 真写 + 新皮肤中文名、T041 退出码 6/7/9（8 已在闸门里验过）。

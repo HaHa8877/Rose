@@ -109,23 +109,68 @@ def _ctx(args) -> "paths_mod.Ctx":
     )
 
 
-def _gate(ctx, report: dict, prefix: str, what: str, need_game_closed: bool = False) -> Optional[int]:
-    """磁盘不够就返回退出码；`need_game_closed` 时才额外要求游戏已退出。
+def _gate(ctx, report: dict, prefix: str, what: str,
+          need_game_closed: bool = False, check_residual: bool = False,
+          check_upgrade: bool = False,
+          allow_running: bool = False, ignore_residual: bool = False) -> Optional[int]:
+    """四道闸门：客户端正在升级、游戏在跑、上次没写完、磁盘不够。
 
-    只有真正会碰到游戏文件（或在游戏读 wad 时长时间扫描它）的操作才需要这一条。
-    刷新 `%LOCALAPPDATA%\\Rose\\resources` 下的皮肤表与游戏无关——Rose 自己在游戏
-    跑着的时候也会读它们，拦下来只会让"开机顺手刷一下"变成"必须先关游戏"。
-    FR-015 要守的是**写游戏目录**；009 的刷新不写那里。
+    升级排在第一位：客户端正在重写 `DATA\\FINAL` 的 wad 时，其它检查的结论都
+    不可信，而此时写进去的东西可能立刻被它覆盖。
+
+    凡是会写盘的命令都要求游戏先退出：Rose 在游戏跑着时正读这些表与池，写到
+    一半被杀就留下坏 JSON，读的一侧拿到的就是半个文件（FR-015）。越过要显式
+    `--allow-running`，且日志记下"是越过去的"。
+
+    上一次批次没写完整时，新的写入会覆盖掉"回滚到那一批"的唯一入口，所以先要求
+    `rollback`（`--ignore-residual` 才能越过）。回滚自己不检查这一条——它就是解药。
     """
+    if check_upgrade and not allow_running:
+        busy = state_mod.upgrading(ctx.final_dir)
+        if busy:
+            logs.refuse(prefix, what,
+                        "the client looks like it is being updated (%s)" % busy,
+                        "wait for the patch to finish, then run the same command again"
+                        " (or add --allow-running)")
+            report_mod.item(report, "client update", "refused",
+                            detail=busy,
+                            retry="wait for the patch to finish")
+            return DIRTY
+
     if need_game_closed:
         running = state_mod.game_running()
-        if running:
+        if running and not allow_running:
             logs.refuse(prefix, what, "the game is running (%s)" % running,
-                        "close Rose and the client, then run the same command again")
+                        "close Rose and the client, then run the same command again"
+                        " (or add --allow-running)")
             report_mod.item(report, "game", "refused",
                             detail="%s is running" % running,
                             retry="close Rose and the client, then run the same command again")
             return GAME_RUNNING
+        if running and allow_running:
+            logs.log(prefix, "the game is running (%s); writing anyway because"
+                             " --allow-running was given" % running)
+
+    if check_residual:
+        run_state = state_mod.residual(ctx.backup_root)
+        if run_state.residual == "interrupted":
+            if ignore_residual:
+                logs.log(prefix, "ignoring the unfinished batch %s because"
+                                 " --ignore-residual was given" % run_state.last_run)
+            else:
+                logs.refuse(prefix, what,
+                            "batch %s was never completed" % run_state.last_run,
+                            "run rollback first, then repeat this command"
+                            " (or add --ignore-residual)")
+                report_mod.item(report, "last run", "refused",
+                                detail="batch %s was never completed, so writing now would"
+                                       " bury the only way back" % run_state.last_run,
+                                retry="rollback")
+                report["blocked"].append({
+                    "name": "last run", "state": "refused",
+                    "detail": "batch %s was never completed" % run_state.last_run,
+                    "retry": "rollback"})
+                return DIRTY
 
     free = state_mod.free_bytes(ctx.data_home)
     if free < state_mod.DISK_THRESHOLD_GB * (1 << 30):
@@ -270,7 +315,10 @@ def cmd_refresh(args) -> int:
     ctx = _ctx(args)
     report = report_mod.new("refresh")
 
-    gate = _gate(ctx, report, "refresh", "rebuild the skin tables")
+    gate = _gate(ctx, report, "refresh", "rebuild the skin tables",
+                 need_game_closed=True, check_residual=True, check_upgrade=True,
+                 allow_running=bool(getattr(args, "allow_running", False)),
+                 ignore_residual=bool(getattr(args, "ignore_residual", False)))
     if gate is not None:
         _emit(report, args)
         return gate
@@ -294,6 +342,8 @@ def cmd_refresh(args) -> int:
         wanted = [dir_name]
 
     etags = sources_mod._load_state(ctx)
+    # Edge Case 4：源比客户端新时，新增的 id 客户端还不认识，要单独说出来。
+    ps = patch_mod.detect(ctx, sources_mod.content_version(ctx))
     dry = bool(getattr(args, "dry_run", False))
     batch = None
     planned = []
@@ -354,6 +404,18 @@ def cmd_refresh(args) -> int:
         if table.dropped_in_source:
             logs.log("refresh", "%s keeps %d entry(ies) the source does not have"
                      % (dir_name, len(table.dropped_in_source)))
+        newer = skins_mod.mark_newer(table, ps.content_patch, ps.client_patch)
+        if newer:
+            logs.log("refresh", "%s %d added entrie(s) are newer than the client"
+                                " (%s > %s); it will ignore them until it updates"
+                     % (dir_name, len(newer), ps.content_patch, ps.client_patch))
+            report_mod.item(report, "skin table %s" % dir_name, "stale",
+                            detail="%d entrie(s) come from patch %s, the client is on %s"
+                                   % (len(newer), ps.content_patch, ps.client_patch),
+                            retry="let the client update first, then refresh again")
+            report_mod.manual(report, "%s 里有 %d 条来自补丁 %s，客户端还是 %s；"
+                                      "先让客户端更新，否则这些名字显示不出来。"
+                              % (dir_name, len(newer), ps.content_patch, ps.client_patch))
 
         if dry:
             if table.needs_write:
@@ -411,7 +473,9 @@ def cmd_refresh(args) -> int:
                      % (table.locale_dir, table.total, len(text.encode("utf-8"))))
             report_mod.item(report, "skin table %s" % table.locale_dir, "current",
                             before="%d entries" % (table.total - table.added - table.changed),
-                            after="%d entries" % table.total)
+                            after="%d entries" % table.total,
+                            detail="%s, %d B, backup=%s"
+                                   % (path.name, len(text.encode("utf-8")), batch.batch))
         batch.complete()
         logs.log("refresh", "wrote %d file(s) %d B, backup=%s"
                  % (written, total_bytes, batch.batch))
@@ -465,7 +529,11 @@ def cmd_slots(args) -> int:
         _emit(report, args)
         return DIRTY
 
-    gate = _gate(ctx, report, "slots", "rebuild the slot pool", need_game_closed=True)
+    gate = _gate(ctx, report, "slots", "rebuild the slot pool", need_game_closed=True,
+                 check_upgrade=True,
+                 check_residual=True,
+                 allow_running=bool(getattr(args, "allow_running", False)),
+                 ignore_residual=bool(getattr(args, "ignore_residual", False)))
     if gate is not None:
         _emit(report, args)
         return gate
@@ -573,7 +641,10 @@ def cmd_slots(args) -> int:
 
     logs.log("slots", "wrote %s %d B, backup=%s"
              % (ctx.slot_pool_path.name, ctx.slot_pool_path.stat().st_size, batch.batch))
-    report_mod.item(report, "slot pool", "ok", after="%d entries" % len(entries))
+    report_mod.item(report, "slot pool", "ok", after="%d entries" % len(entries),
+                    detail="%s, %d B, backup=%s"
+                           % (ctx.slot_pool_path.name,
+                              ctx.slot_pool_path.stat().st_size, batch.batch))
     try:
         out_path.unlink()
     except OSError:
@@ -611,6 +682,15 @@ def _download_hashes(ctx, dest_dir: Path, report: dict) -> Optional[Path]:
 def cmd_rollback(args) -> int:
     ctx = _ctx(args)
     report = report_mod.new("rollback")
+    # 回滚是写盘（把旧字节放回去），所以同样要游戏先退；但残批不拦它——
+    # 它就是解药，拦下来就没有出路了。
+    gate = _gate(ctx, report, "rollback", "restore the backup", need_game_closed=True,
+                 check_upgrade=True,
+                 check_residual=False,
+                 allow_running=bool(getattr(args, "allow_running", False)))
+    if gate is not None:
+        _emit(report, args)
+        return gate
     try:
         batch, problems = backup_mod.restore(ctx.backup_root, getattr(args, "batch", None))
     except FileNotFoundError as exc:
@@ -627,11 +707,15 @@ def cmd_rollback(args) -> int:
         return ROLLBACK_FAILED
 
     restored = len(batch.files)
-    matched = restored - len(problems)
+    differ = sum(1 for line in problems if " differs (" in line)
+    matched = restored - differ
     logs.log("rollback", "restored %d file(s), %d match, %d differ"
-             % (restored, matched, len(problems)))
+             % (restored, matched, differ))
     for line in problems:
         logs.log("rollback", line)
+    if not problems:
+        # 还原干净了才算这一批"写完"；否则 unfinished 标记留着，写入闸门继续拦。
+        batch.complete()
     report_mod.item(report, "backup", "ok" if not problems else "failed",
                     detail="batch %s" % batch.batch,
                     retry="" if not problems else "rollback --batch %s" % batch.batch)
@@ -673,6 +757,14 @@ def _common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--save", action="store_true", help="把报告落盘")
 
 
+def _write_switches(parser: argparse.ArgumentParser) -> None:
+    """三个写命令共用的两道"明知故犯"开关。"""
+    parser.add_argument("--allow-running", dest="allow_running", action="store_true",
+                        help="即使游戏/客户端在跑也写（会记下越过了闸门）")
+    parser.add_argument("--ignore-residual", dest="ignore_residual", action="store_true",
+                        help="忽略上次没写完的批次，直接覆盖它")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rose_data",
                                      description="维护官方 Rose 1.6.3 的数据")
@@ -692,6 +784,7 @@ def build_parser() -> argparse.ArgumentParser:
     refresh.add_argument("--dry-run", dest="dry_run", action="store_true",
                          help="只算差集，不写文件")
     refresh.add_argument("--force", action="store_true", help="即使源说未变也重建")
+    _write_switches(refresh)
     refresh.set_defaults(func=cmd_refresh)
 
     slots = subs.add_parser("slots", help="槽位池自检与重建")
@@ -699,11 +792,13 @@ def build_parser() -> argparse.ArgumentParser:
     slots.add_argument("--rebuild", action="store_true", help="重建（需要 --allow-install-dir）")
     slots.add_argument("--allow-install-dir", dest="allow_install_dir", action="store_true",
                        help="允许写 Rose 安装目录里的 host_slots.json")
+    _write_switches(slots)
     slots.set_defaults(func=cmd_slots)
 
     rollback = subs.add_parser("rollback", help="回滚到上次更新之前")
     _common(rollback)
     rollback.add_argument("--batch", default=None, help="指定批次名（默认最近一次）")
+    _write_switches(rollback)
     rollback.set_defaults(func=cmd_rollback)
 
     report = subs.add_parser("report", help="渲染最近一份报告")
