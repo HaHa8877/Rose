@@ -42,6 +42,13 @@ $probes = @(
     'probe-update-version.ps1',
     'probe-update-vendorediff.ps1',
     'probe-update-report.ps1',
+    # 009: the data Rose reads goes stale on patch day even when the program is fine.
+    # status/refresh/slots/rollback all work against the official 1.6.3 layout, so they
+    # run here regardless of whose build is installed.
+    'probe-data-status.ps1',
+    'probe-data-skins.ps1',
+    'probe-data-slots.ps1',
+    'probe-data-rollback.ps1',
     # last on purpose: it starts and stops the app to watch its sockets
     'probe-no-egress.ps1'
 )
@@ -50,6 +57,8 @@ $probes = @(
 # 假绿不行，假红也不行，所以 skip 并说清原因。
 $standalone = @('probe-package.ps1', 'probe-update-status.ps1', 'probe-update-check.ps1', 
                 'probe-update-version.ps1', 'probe-update-vendorediff.ps1', 'probe-update-report.ps1', 
+                'probe-data-status.ps1', 'probe-data-skins.ps1', 'probe-data-slots.ps1',
+                'probe-data-rollback.ps1',
                 'probe-no-egress.ps1')
 $productOk = Test-Path (Join-Path $Root '_internal\rose-cslol\champions.json')
 $skipped = 0
