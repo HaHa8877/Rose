@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import logs, patch as patch_mod, paths as paths_mod, report, slots, sources, state
+from . import logs, patch as patch_mod, paths as paths_mod, report, slots, sources, state, vendor
 
 OK, MISMATCH, STALE, DIRTY, CHECK_FAILED, NO_CAPABILITY, GAME_RUNNING, NO_DISK = (
     0, 3, 4, 5, 6, 7, 8, 9,
@@ -27,7 +27,7 @@ OK, MISMATCH, STALE, DIRTY, CHECK_FAILED, NO_CAPABILITY, GAME_RUNNING, NO_DISK =
 
 CATALOGUE_URL = "https://raw.githubusercontent.com/HaHa8877/LeagueSkinsNew/main/index.json"
 UPSTREAM_URL = "https://github.com/Alban1911/Rose.git"
-VENDOR_WHITELIST = ("injection/wadalign/", "scripts/build_host_slots.py")
+
 
 
 # ---------------------------------------------------------------- helpers
@@ -128,7 +128,11 @@ def cmd_status(args, ctx: paths_mod.Ctx) -> int:
     if dirty.verdict == "orphaned":
         manual.append("先让 Rose 还原旧补丁，再刷新（记录与游戏 wad 不符：%s）" % dirty.detail)
     if not patch_state.locale:
-        manual.append("没读到客户端语言：加 `--locale zh_CN` 或在 config.ini 写 locale=")
+        # 列候选但不替人选（D7）：玩家看到 "zh_CN, en_US" 就知道该写哪个。
+        suggest = (", ".join(patch_state.locale_wads) if patch_state.locale_wads
+                   else "游戏目录里没找到语言 wad")
+        manual.append("没读到客户端语言（候选 %s）：加 `--locale zh_CN` 或在 config.ini 写 locale="
+                      % suggest)
     rep["manual_todo"] = manual
     logs.log("update", "manual=%s" % ("; ".join(manual) if manual else "none"))
 
@@ -141,6 +145,29 @@ def cmd_status(args, ctx: paths_mod.Ctx) -> int:
         code = DIRTY
     elif pool.verdict == "rebuild" or not patch_state.patch:
         code = STALE
+
+    # 报告里必须有东西可看：只有表头的一页报告等于没写（T027/T030）。
+    report.item(rep, "patch", "ok" if patch_state.patch else "refused",
+                after=patch_state.patch or "unknown",
+                detail="client %s, locale %s, %d locale wad(s)"
+                       % (patch_state.client_version or "unknown",
+                          patch_state.locale or "unconfigured",
+                          len(patch_state.locale_wads)),
+                retry=None if patch_state.patch else "rose_update status --locale zh_CN")
+    report.item(rep, "slot pool", "ok" if pool.verdict != "rebuild" else "refused",
+                after="%s (%d slot(s), %s valid)"
+                      % (pool.verdict, pool.count,
+                         ("%.3f" % pool.valid_ratio) if pool.valid_ratio is not None else "unknown"),
+                detail="generated %s" % (pool.generated or "unknown"),
+                retry=None if pool.verdict != "rebuild" else "rose_update refresh --rebuild-slots")
+    report.item(rep, "dirty state", "ok" if dirty.verdict != "orphaned" else "refused",
+                after=dirty.verdict,
+                detail=dirty.detail or "no patch is recorded as applied",
+                retry=None if dirty.verdict != "orphaned" else "rose_update status")
+    report.item(rep, "disk", "ok" if free_gb >= state.DISK_THRESHOLD_GB else "refused",
+                after="%.2f GB free" % free_gb,
+                detail="at least %.2f GB is needed" % state.DISK_THRESHOLD_GB,
+                retry=None if free_gb >= state.DISK_THRESHOLD_GB else "rose_update status")
     _emit(args, rep)
     return code
 
@@ -159,7 +186,11 @@ def cmd_check(args, ctx: paths_mod.Ctx) -> int:
 
     package = Path(args.package) if args.package else _first_package(ctx)
     if package is None or not package.is_file():
-        logs.log("check", "skipped, no package to check (pass --package)")
+        detail = ("no file at %s" % args.package) if args.package else "no .fantome in the library"
+        logs.log("check", "refused, %s" % detail)
+        report.item(rep, "package", "refused", before=args.package or "none", detail=detail,
+                    retry="rose_update check --package <path to a .fantome>")
+        rep["blocked"].append(rep["items"][-1])
         _emit(args, rep)
         return NO_CAPABILITY
     logs.log("check", logs.kv(package=package.name, bytes=package.stat().st_size))
@@ -221,6 +252,17 @@ def cmd_refresh(args, ctx: paths_mod.Ctx) -> int:
     rep = report.new_report("refresh")
     patch_state = patch_mod.detect(ctx, args.locale)
     rep["patch"], rep["locale"] = patch_state.patch, patch_state.locale
+
+    # 与 `check` 共用同一个判定：游戏在跑时改共享状态（cache/plans/槽位池）等于在别人脚下换地板。
+    running = state.game_running()
+    if running and not args.force:
+        detail = "the game is running"
+        logs.log("refresh", "refused, %s" % detail)
+        report.item(rep, "game", "refused", after="running", detail=detail,
+                    retry="rose_update refresh --only %s" % (args.only or "catalog"))
+        rep["blocked"].append(rep["items"][-1])
+        _emit(args, rep)
+        return GAME_RUNNING
 
     dirty = state.detect(ctx.data_dir)
     if dirty.verdict == "orphaned" and not args.force:
@@ -405,31 +447,52 @@ def cmd_version_check(args, ctx: paths_mod.Ctx) -> int:
 
 def cmd_vendor_diff(args, ctx: paths_mod.Ctx) -> int:
     rep = report.new_report("vendor-diff")
-    ref = args.ref
-    fetch = _run_git(ctx, "fetch", UPSTREAM_URL, "+refs/heads/*:refs/remotes/uptmp/*")
-    if fetch.returncode != 0:
-        logs.log("vendor", "failed to fetch %s (%s)" % (UPSTREAM_URL, fetch.stderr.strip()[:200]))
+    out = vendor.diff(ctx, args.ref, args.base)
+    if out.detail:
+        logs.log("vendor", "failed %s" % out.detail)
         _emit(args, rep)
         return NO_CAPABILITY
-    base = args.base or "3b86d84"
-    commits = _run_git(ctx, "rev-list", "--count", "%s..%s" % (base, ref)).stdout.strip()
-    files = _run_git(ctx, "diff", "--name-only", base, ref).stdout.splitlines()
-    vendored = [f for f in files if any(f.startswith(w) for w in VENDOR_WHITELIST)]
-    removed = _run_git(ctx, "diff", "--diff-filter=D", "--name-only", base, ref).stdout.splitlines()
-    outside = [f for f in vendored if f.startswith("injection/wadalign/") and not f.endswith(".py")
-               and not f.endswith(".json")]
-    logs.log("vendor", "%s commits, %s files, vendored=%d paths" % (commits or "?", len(files), len(vendored)))
-    logs.log("vendor", logs.kv(base=base, ref=ref, updated=len(vendored), outside_whitelist=len(outside)))
-    for row in removed:
+
+    vendor.report_lines(out)
+    for row in out.removed:
         logs.log("vendor", "removed %s" % row)
     rep["items"] = [
-        {"name": "commits", "status": "ok", "after": commits},
-        {"name": "files", "status": "ok", "after": len(files)},
-        {"name": "vendored", "status": "ok", "after": len(vendored)},
-        {"name": "removed", "status": "ok", "after": removed},
+        {"name": "commits", "status": "ok", "after": out.commits},
+        {"name": "files", "status": "ok", "after": len(out.files)},
+        {"name": "vendored", "status": "ok", "after": out.vendored},
+        {"name": "removed", "status": "ok", "after": out.removed},
+        {"name": "missing_dependencies",
+         "status": "ok" if not out.missing else "failed", "after": out.missing,
+         "detail": "" if not out.missing else "上游删了这些，我们还在用",
+         "retry": "rose_update vendor-diff"} if out.missing else
+        {"name": "missing_dependencies", "status": "ok", "after": []},
     ]
+    code = MISMATCH if out.missing else OK
+
+    if args.vendor:
+        tag = vendor.tag_name(args.from_version, args.to_version)
+        tagged, detail = vendor.make_tag(ctx, tag, "before vendoring %s" % out.ref)
+        if tagged:
+            logs.log("vendor", logs.kv(rollback_tag=tag))
+            logs.log("vendor", "undo: %s" % vendor.rollback_command(tag))
+        else:
+            logs.log("vendor", "could not mark a rollback point (%s)" % detail)
+            code = NO_CAPABILITY
+        verb = "wrote" if args.apply else "would write"
+        try:
+            written, skipped = vendor.apply(ctx, out.ref, out.vendored, dry_run=not args.apply)
+        except Exception as exc:  # noqa: BLE001 - 拒绝覆盖是本命令的正常出口
+            logs.log("vendor", "refused to touch the worktree: %s" % exc)
+            _emit(args, rep)
+            return DIRTY
+        logs.log("vendor", logs.kv(verb=verb, files=len(written), skipped=len(skipped)))
+        for relative in written:
+            logs.log("vendor", "%s %s" % (verb, relative))
+        rep["items"].append({"name": "worktree", "status": "ok", "before": "unchanged",
+                             "after": "%d file(s) %s" % (len(written), verb),
+                             "detail": "" if args.apply else "预演，加 --apply 才真的写"})
     _emit(args, rep)
-    return OK
+    return code
 
 
 def _first_package(ctx: paths_mod.Ctx) -> Optional[Path]:
@@ -489,6 +552,11 @@ def build_parser() -> argparse.ArgumentParser:
     vendor = sub.add_parser("vendor-diff", parents=[common], help="上游改了什么（fetch 只更新远端 ref）")
     vendor.add_argument("--ref", default="uptmp/main")
     vendor.add_argument("--base", default="3b86d84")
+    vendor.add_argument("--vendor", action="store_true",
+                        help="同时预演把白名单文件换成该 ref 的版本，并打回退标记")
+    vendor.add_argument("--apply", action="store_true", help="与 --vendor 合用：真的写工作树")
+    vendor.add_argument("--from-version", help="当前版本（回退标记用），例如 1.6.3")
+    vendor.add_argument("--to-version", help="目标版本（回退标记用），例如 1.6.4")
     return parser
 
 

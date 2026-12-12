@@ -80,16 +80,16 @@
 
 ### 探针（先写，先红）
 
-- [ ] T020 [P] [US2] `tests/bugs/probe-update-version.ps1`：断言三来源被逐一列出、`exe` 来源标记 `skipped (no version resource)` 且不计失败、故意传 `--expect 9.9.9` 时退出码 3 且指出哪个来源不同
-- [ ] T021 [P] [US2] `tests/bugs/probe-update-vendorediff.ps1`：用本地已有 `refs/remotes/uptmp/*` 跑，断言输出含 `commits=` 与 `files=`、`touched_vendored` 全部落在白名单、`removed=` 能列出 `injection/loadingname`（若该 ref 有删）
+- [x] T020 [P] [US2] `tests/bugs/probe-update-version.ps1`：断言三来源被逐一列出、`exe` 来源标记 `skipped (no version resource)` 且不计失败、故意传 `--expect 9.9.9` 时退出码 3 且指出哪个来源不同
+- [x] T021 [P] [US2] `tests/bugs/probe-update-vendorediff.ps1`：用本地已有 `refs/remotes/uptmp/*` 跑，断言输出含 `commits=` 与 `files=`、`touched_vendored` 全部落在白名单、`removed=` 能列出 `injection/loadingname`（若该 ref 有删）
 
 ### 实现
 
-- [ ] T022 [US2] `vendor-diff`：`git fetch` 必须显式 `-c http.proxy= -c https.proxy=`（本机 git config 存着已死的 `127.0.0.1:7897`）；统计提交/文件；白名单判定 `injection/wadalign/**`、`scripts/build_host_slots.py`、`injection/wadalign/test_*.py`
-- [ ] T023 [US2] `vendor-diff` 的 `removed_deps`：把白名单服务过的 import（`from injection.wadalign.mods import …`、`hash_updater`、`loadingname`、`windows_account`）在目标 ref 上逐个查存在性；有删即退出码 3（FR-009）
-- [ ] T024 [US2] `version-check`：三来源 = `config.ini` 的 `installed_version`、`cslol-bridge/docs/使用与更新手册.md` 标题、安装包名/`VersionInfoVersion`；`Rose.exe` 版本资源为空 → 记录跳过（`data-model.md` `UpgradeReport.version_sites`；research R5）
-- [ ] T025 [US2] 回退：升级前写 `rollback_tag`（`upgrade/<from>-<to>-<date>`），并在报告里给出一条 `git reset --hard <tag>` + 清理未跟踪产物的命令（FR-012）
-- [ ] T026 [US2] 白名单替换辅助：把上游 `injection/wadalign/**` 与 `scripts/build_host_slots.py` 从指定 ref 检出到工作树，其余路径只报告不动（**默认 dry-run**，`--apply` 才写）
+- [x] T022 [US2] `vendor-diff`：`git fetch` 必须显式 `-c http.proxy= -c https.proxy=`（本机 git config 存着已死的 `127.0.0.1:7897`）；统计提交/文件；白名单判定 `injection/wadalign/**`、`scripts/build_host_slots.py`、`injection/wadalign/test_*.py`
+- [x] T023 [US2] `vendor-diff` 的 `removed_deps`：把白名单服务过的 import（`from injection.wadalign.mods import …`、`hash_updater`、`loadingname`、`windows_account`）在目标 ref 上逐个查存在性；有删即退出码 3（FR-009）
+- [x] T024 [US2] `version-check`：三来源 = `config.ini` 的 `installed_version`、`cslol-bridge/docs/使用与更新手册.md` 标题、安装包名/`VersionInfoVersion`；`Rose.exe` 版本资源为空 → 记录跳过（`data-model.md` `UpgradeReport.version_sites`；research R5）
+- [x] T025 [US2] 回退：升级前写 `rollback_tag`（`upgrade/<from>-<to>-<date>`），并在报告里给出一条 `git reset --hard <tag>` + 清理未跟踪产物的命令（FR-012）
+- [x] T026 [US2] 白名单替换辅助：把上游 `injection/wadalign/**` 与 `scripts/build_host_slots.py` 从指定 ref 检出到工作树，其余路径只报告不动（**默认 dry-run**，`--apply` 才写）
 
 **Checkpoint**: 跟版日可独立使用；任一探针红则不推进 tag
 
@@ -101,21 +101,21 @@
 
 **Independent Test**: 连续两次 `refresh`，报告显示第二次"全部未变化"并给出两次耗时对比；`manual_todo` 只含需要人决定的项。
 
-- [ ] T027 [P] [US3] `report.py` 的 Markdown 渲染：一张表（应用版本、补丁号、每项数据旧值/新值/状态/耗时）+ 一节"需要你决定的"（`manual_todo`）（`data-model.md` `UpdateReport.manual_todo`，FR-017）
-- [ ] T028 [P] [US3] 失败行的三要素：`为什么失败 / 保留了什么旧值 / 重试命令`，缺一即视为渲染失败（SC-004）
-- [ ] T029 [US3] `report.py` 落盘：`%LOCALAPPDATA%\Rose\logs\update-<YYYYMMDD-HHMMSS>.{json,md}`，并在 `status` 里给出"最近一次报告"路径与结论
-- [ ] T030 [US3] `status` 增加"人工项与自动项"两栏；断言二者不混（探针 T011 已含 `update: manual=` 行）
+- [x] T027 [P] [US3] `report.py` 的 Markdown 渲染：一张表（应用版本、补丁号、每项数据旧值/新值/状态/耗时）+ 一节"需要你决定的"（`manual_todo`）（`data-model.md` `UpdateReport.manual_todo`，FR-017）
+- [x] T028 [P] [US3] 失败行的三要素：`为什么失败 / 保留了什么旧值 / 重试命令`，缺一即视为渲染失败（SC-004）
+- [x] T029 [US3] `report.py` 落盘：`%LOCALAPPDATA%\Rose\logs\update-<YYYYMMDD-HHMMSS>.{json,md}`，并在 `status` 里给出"最近一次报告"路径与结论
+- [x] T030 [US3] `status` 增加"人工项与自动项"两栏；断言二者不混（探针 T011 已含 `update: manual=` 行）
 
 ---
 
 ## Final Phase: Polish & Cross-Cutting
 
-- [ ] T031 `refresh` 与 `check` 共用"游戏在跑则拒绝"的实现，避免两份判定（宪法 I：不重复实现可观测边界）
-- [ ] T032 [P] 把四个探针注册进 `tests/bugs/run-all.ps1`（25 → 29），并要求"不满足前置条件时写 `out\<probe>-skip.txt` 且标记 skipped 而非 passed"（research R8）
-- [ ] T033 [P] `cslol-bridge/docs/使用与更新手册.md` 增加"补丁日 / 跟版日"两节，内容取自 `quickstart.md`，并更新标题版本号
-- [ ] T034 跑一次 `quickstart.md` 的 A 路径（真机、真包），把实测数字填回 `validation.md`
-- [ ] T035 [P] `specs/008-rose-update-playbook/validation.md`：记录宪法 1.1.0 修订、四探针结果、一次真实 `status`/`check` 输出
-- [ ] T036 全套探针回归（29 passed 或明确 skipped），任一红则本规格未完成
+- [x] T031 `refresh` 与 `check` 共用"游戏在跑则拒绝"的实现，避免两份判定（宪法 I：不重复实现可观测边界）
+- [x] T032 [P] 把四个探针注册进 `tests/bugs/run-all.ps1`（25 → 29），并要求"不满足前置条件时写 `out\<probe>-skip.txt` 且标记 skipped 而非 passed"（research R8）
+- [x] T033 [P] `cslol-bridge/docs/使用与更新手册.md` 增加"补丁日 / 跟版日"两节，内容取自 `quickstart.md`，并更新标题版本号
+- [x] T034 跑一次 `quickstart.md` 的 A 路径（真机、真包），把实测数字填回 `validation.md`
+- [x] T035 [P] `specs/008-rose-update-playbook/validation.md`：记录宪法 1.1.0 修订、四探针结果、一次真实 `status`/`check` 输出
+- [x] T036 全套探针回归（29 passed 或明确 skipped），任一红则本规格未完成
 
 ---
 

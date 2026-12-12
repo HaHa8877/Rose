@@ -94,3 +94,75 @@ probes: 4 passed, 0 failed, 23 skipped
 - `refresh --rebuild-slots` 已实现但**未实测**：需要 `--slots-script` 指向上游 `scripts/build_host_slots.py`，下载九分片 233 MB 并跑全量扫描。留到第一次真的要重建时验证。
 - `check` 的"游戏在跑则拒绝"路径本轮**没有触发过**，因为验证时游戏没开；探针在这种情况下会自己说明 `refusal path untested`，而不是假装通过。
 - `bearer`：`venv312` 原本缺 numpy（`xxh3_align.py` 硬依赖），已把 2.5.5 装进它的 `site-packages`；这不是产品依赖，只是自检工具的运行前提。
+
+## 2026-12-12 16:35 — US2/US3 收口：跟版日与补丁日各有一条命令
+
+宪法已升到 **1.1.0**（`IV-a`：唯一允许写游戏 wad 的例外，六个条件）。本轮把 US2（跟上游版本）
+与 US3（一页报告）做完；`tasks.md` 只剩 T031 之后的收尾项。
+
+### 本轮新增的两条命令
+
+| 命令 | 只读？ | 一句话 |
+|---|---|---|
+| `vendor-diff` | 是 | 上游改了什么、其中哪些在我们白名单里、**它删了哪些我们还在 import 的模块** |
+| `version-check` | 是 | 三处版本号（`config.ini` / 手册标题 / 安装包）逐一比对，`Rose.exe` 记 skipped |
+
+`vendor-diff --vendor` 会打一个回退标记并把白名单文件**预演**检出；`--apply` 才真写。
+`refresh` 现在与 `check` 共用同一条“游戏在跑就拒绝”的判定（T031）。
+
+### 实测（这台机器：作者官方 1.6.3，客户端 16.24.847.876）
+
+```
+update: patch=16.24 client=16.24.847.876 locale=unconfigured locale_wads=2
+update: slot_pool=fine count=3185 valid=1.000 generated=2026-12-09
+update: dirty=clean skins=0 detail=no applied record
+update: free_gb=48.42 game=not running
+update: manual=没读到客户端语言（候选 en_US, zh_CN）：加 `--locale zh_CN` 或在 config.ini 写 locale=
+```
+
+```
+vendor: 41 commits, 221 files, vendored=14 paths
+vendor: base=3b86d84 ref=uptmp/main updated=14 outside_whitelist=207 missing=3
+vendor: missing injection.loadingname.loading_name (the vendored code or our product still needs it)
+vendor: missing utils.download.hash_updater (the vendored code or our product still needs it)
+vendor: missing utils.system.windows_account (the vendored code or our product still needs it)
+```
+
+三条 `missing` 全是**上游删掉、我们还在用**的文件——这正是“跟版时照抄过去会当场
+`ModuleNotFoundError`”的那一类。`vendor-diff` 因此退 3，而不是绿灯放行。
+
+### 本轮抓到的两个真问题（都不是探针的错）
+
+1. **报告是空白的**。`status --save` 落盘了 JSON 与 Markdown，但 `items` 一条都没有——
+   打开是“只有表头的一页表”。`check` 在包不存在时也直接退 7，报告同样空白。
+   修：`status` 记 `patch` / `slot pool` / `dirty state` / `disk` 四项；`check` 把“没包可查”
+   记成 `refused`（带原因与重试）并进 `blocked`。
+2. **网络断了就等于什么都不知道**。`vendor-diff` 的 `fetch` 失败时直接 `return`，
+   连“上次拉过的上游”都不给看。修：fetch 失败但本地有该 ref 时照常比对，并在报告里
+   写明这次比的是早些时候拉到的那份（`vendor: note, ...`）。
+
+### 五个探针，全部绿（断言数）
+
+| 探针 | 断言 | 覆盖 |
+|---|---|---|
+| `probe-update-status.ps1` | 14 | 补丁号、槽位池、脏状态、磁盘、`manual=` 一行、退出码 |
+| `probe-update-check.ps1` | 12 | 真包建一次、`wrote_game=false`、`DATA\FINAL` 下 33 个 wad 前后 size+mtime 不变 |
+| `probe-update-version.ps1` | 11 | 每个来源被列出、`Rose.exe` 是 `skipped` 不是失败、`--expect 9.9.9` 退 3 且指名 `config.ini` |
+| `probe-update-vendorediff.ps1` | 17 | 计数、白名单、`missing` 与上游删除交叉一致、预演不动工作树、临时仓库证明 `--apply` 真写、有未提交改动时拒绝覆盖且原内容存活 |
+| `probe-update-report.ps1` | 19 | 两个文件都落盘、三节齐全、失败项三要素、Markdown 与 JSON 同源（行数 = 项数） |
+
+全套：**`probes: 7 passed, 0 failed, 23 skipped`**。23 个 skip 是因为这台机器装的是作者官方版
+（`_internal` 里没有 `rose-cslol`），那些探针测的是我们自己的构建；`run-all.ps1` 打印原因
+并计 skipped，不算 passed（research R8）。
+
+### 手册
+
+`cslol-bridge/docs/使用与更新手册.md` 加了**场景 F（补丁日）**与**场景 G（跟版日）**，
+标题补上“跟版基线 1.6.3”。两节只写命令与判据。
+
+### 仍未验证的
+
+- `refresh --rebuild-slots` 仍未真跑（要下 233 MB 九分片）。第一次真的要重建时验证。
+- `refresh` / `check` 的“游戏在跑则拒绝”本轮没有在游戏运行时触发过。
+- 玩家侧真机换肤仍以作者 1.6.3 的 WadAlign 为准；这套工具的职责是**在它过期时告诉你哪里过期**，
+  不重复它已经做对的写入。

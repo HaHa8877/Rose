@@ -35,16 +35,22 @@ $probes = @(
     'probe-download.ps1',
     'probe-cache-budget.ps1',
     'probe-package.ps1',
-    # 008: the update playbook's own two read-only commands
+    # 008: the update playbook — read-only status/check, the version cross-check,
+    # what upstream changed (and what it deleted), and the one-page report.
     'probe-update-status.ps1',
     'probe-update-check.ps1',
+    'probe-update-version.ps1',
+    'probe-update-vendorediff.ps1',
+    'probe-update-report.ps1',
     # last on purpose: it starts and stops the app to watch its sockets
     'probe-no-egress.ps1'
 )
 # 这些探针测的是**我们的构建**（C# 桥、皮肤库、注入器）。这台机器装的是作者官方版
 # （`_internal` 里没有 rose-cslol）时它们必然全红——那不是回归，是环境不对。
 # 假绿不行，假红也不行，所以 skip 并说清原因。
-$standalone = @('probe-package.ps1', 'probe-update-status.ps1', 'probe-update-check.ps1', 'probe-no-egress.ps1')
+$standalone = @('probe-package.ps1', 'probe-update-status.ps1', 'probe-update-check.ps1', 
+                'probe-update-version.ps1', 'probe-update-vendorediff.ps1', 'probe-update-report.ps1', 
+                'probe-no-egress.ps1')
 $productOk = Test-Path (Join-Path $Root '_internal\rose-cslol\champions.json')
 $skipped = 0
 $outDir = Join-Path $PSScriptRoot 'out'
