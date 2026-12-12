@@ -10,6 +10,17 @@ Added sections:
   - Governance
 Removed sections: none
 Deferred TODOs: none
+
+--- Amendment 1.1.0 (2026-12-12, feature 008) ---
+Version change: 1.0.0 → 1.1.0 (MINOR: rule materially expanded)
+Modified principles: IV. Bounded, Explicit Dependencies — added exception IV-a
+Rationale: adopting Alban's WadAlign injector (feature 008) requires writing the game's
+own WAD files, which IV previously forbade outright. The prohibition was written in 005
+after a self-built WAD was rejected with `Problem: Inconsistent`; WadAlign passes that
+check by never changing the table of contents, so the ban is narrowed rather than lifted.
+Evidence: spike 2026-12-10, `build_patch` on 266033 → 866,775 B patch, 5 WADs / 6 slots,
+1,269 ms cold, and no write performed during the spike.
+---
 -->
 
 # Rose Constitution
@@ -85,13 +96,41 @@ dependency, privilege, and write location MUST be deliberate and documented.
   loaded instead.
 - Nothing outside the install directory and the user's own data directory may be written
   without an explicit, logged decision. Writes into the game directory are NOT permitted:
-  the game validates its own files and repairs or refuses them.
+  the game validates its own files and repairs or refuses them. **(Narrowed by IV-a.)**
 - Free space MUST be checked before a step that can allocate gigabytes, and the check
   MUST fail the step with a message rather than let the tool fail mid-write.
 - Elevated-only capability MUST be isolated behind a documented boundary. A read-only
   diagnostic command MUST NOT require elevation and MUST NOT mutate state.
 - Any path that a symbolic link, junction, or hard link can redirect MUST be resolved to
   its real target before it is used for a destructive or size-sensitive operation.
+
+#### IV-a. Sole exception: checksum-preserving WAD patches (amended 2026-12-12)
+
+Writing the game's own WAD files is permitted **only** through the vendored WadAlign
+patcher (`injection/wadalign/`), and only while all of the following hold:
+
+- **The table of contents is byte-identical.** The patch fills existing slots; compressed
+  size, uncompressed size and the per-slot XXH3_64 stay equal to the original, with the
+  32 freed bytes carried in a zstd skippable frame. A patch that would change any slot's
+  size or checksum MUST be abandoned, not forced.
+- **Original bytes are durable before the first write.** `originals.pack` and the applied
+  record are flushed to disk first; a run that cannot persist them MUST NOT write.
+- **Every patch is reversible.** Restore runs on game exit, on Rose startup
+  (`recover_at_startup`), and on demand; hosts are written first and restored last so the
+  game never sees a pointer into a missing file.
+- **A changed TOC means "do not touch".** If a WAD's TOC differs from the one the patch
+  was built against (game update, repair, another tool), that WAD is skipped and reported,
+  never guessed at.
+- **Every write is logged with its target, slot count and byte count**, and every refusal
+  is logged with its reason. A silent skip is a violation of Principle I.
+- **The exception does not extend to our own code.** No new write path into the game
+  directory may be added outside this patcher; new features must go through it or not at
+  all.
+
+Rationale: this is the only mechanism found that survives the game's own validation while
+still being undoable. It is narrower than "we may write game files" and wider than
+"nothing may ever be written", and it is the difference between a 867 KB patch and a
+313 MB overlay per skin.
 
 Rationale: a junction-based staging directory silently resolved to the live game folder,
 and a nearly-full system disk turned a 3.4 GB write into a corrupt artifact. Both were
@@ -169,4 +208,4 @@ rebuild", and it only worked because the constant existed.
 - When a rule here conflicts with an observed runtime fact, the fact wins for that
   release, and the rule MUST be amended in the same change that records the measurement.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-07 | **Last Amended**: 2026-12-07
+**Version**: 1.1.0 | **Ratified**: 2026-12-07 | **Last Amended**: 2026-12-12

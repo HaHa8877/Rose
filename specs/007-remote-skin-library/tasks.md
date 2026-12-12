@@ -223,3 +223,12 @@ Known thin spots that are *not* deferred but simply small:
   the same way. `skipped=0`, so nothing was dropped during parsing.
 - `injection/core/injector.py:194` still walks the tree in its *diagnostic* failure branch. The launcher path
   is the one FR-016 is about, and that one is proven clean by `probe-no-scan.ps1`.
+## Phase 15: Convergence (2026-12-10 22:58)
+
+2026-12-10 22:46–22:48 的两局实测暴露了 25 条探针没覆盖的三条真路径：真实 pick 与预建的排队、推送与选择落定的先后、台词取源的语言选择。三条都落在这份 spec 的注入链路里（FR-017 / SC-002 / US1/AC1），按 converge 的规矩只记账，不改任何已完成的任务。
+
+- [ ] **T050** 让真实 pick 抢占构建，不被预建与缓存失效挤到队尾 per FR-017 / SC-002 / US1/AC1 (contradicts)。证据：`injector.log` 22:48:17–22:48:42 连续 16 条 `overlay cache stale … 3 voice line(s) … rebuilding`，随后 `build cancelled for 412/412006: a newer pick is waiting`；对局 22:48:14 已结束，`overlay-cache` 里没有 `412\412006`，`RoseCslol.exe` 从未打出 `push: champ=412`。`RoseCslolInjector.cs:1076` 只在构建**开始**时比较 `WantedKey`，排队本身没有优先级；`PrefetchOne`（`:668`）的 `_yieldToPick` 与 3 秒节拍只是"让路"，不是"让位"。要求：pick 到达即取消在跑的预建、把 pick 放到队首、为 pick 单独留一个永不被预建占用的构建槽；预建只在队列为空且无 pick 时跑（保留 `idle heartbeat` 可观测）。
+- [ ] **T051** 只在选择落定后才推送，禁止用上一套的值抢先 per US1/AC1 (contradicts)。证据：22:46:39 `push: champ=266 skin=266033`（Primordian，包 585,609 B）比 22:46:47 `Using base skin ID from state: 'skin_266002'`（Mecha Aatrox，346,642 B）早 9 秒，游戏加载的是前一套。要求：pending 的 skin id 未落定（`phase=FINALIZATION` 且无 id）时不得推送；推送前核对 champion+skin 与 Rose 最后一次落定的 id，不一致就等待而不是沿用旧值；同一行日志里写出"推送用的 id 及其来源（pending/historic）"。
+- [ ] **T052** 台词按客户端语言取源，不按文件名字典序 per 006 台词 / FR-017 (contradicts)。证据：`RoseCslolVoice.cs:92` `Directory.GetFiles(dir, champion + ".*.wad.client")` 后 `foreach` 取第一个含该条目的 wad，`Aatrox.en_US.wad.client`（101,813,121 B）排在 `Aatrox.zh_CN.wad.client`（125,508,577 B）之前；构建出的 zh_CN overlay 里 base `vo_audio.wpk` 是 14,383,986 B（en_US 尺寸），zh_CN 原件是 16,625,479 B ⇒ 中文客户端听到英文。要求：优先选与客户端当前 locale 同名的语言 wad，其次 `zh_CN`，最后才 `en_US`；找不到本地化 wad 时明确记为失败，不静默退回英文。
+- [ ] **T053** 台词失效判据不要一次打翻全库 per SC-004 / plan cache budget (partial)。证据：每次启动对 8–16 个皮肤各打一条 `overlay cache stale … 3 voice line(s)`，每个 VO overlay 130–200 MB，`probe-footprint` 一度量到 `1198.3 MB rebuildable`。要求：只对当前 pick 或 hover 的那一个判 stale 并即时重建，其余标"下次用到再建"、不进预建队列；`PruneCaches` 的"只保留最新 VO overlay"（`VoiceOverlayBytes = 260 MB`）保留，但被丢弃的项要能从 `--status` 看到。
+- [ ] **T054** 补三条探针把上面三条路径钉死 per Development Workflow (partial)。①`probe-inject-timing.ps1` 增加"预建在跑时来了真 pick，2 秒内必须开始构建该 pick"的断言（假队列模拟，不依赖游戏）；②新增 `probe-voice-locale.ps1`：给一份含 `en_US`/`zh_CN` 两个语言 wad 的假游戏目录，断言选中 zh_CN 且产出字节等于 zh_CN 原件（回读产物，不信任日志）；③`probe-status-hint.ps1` 断言 `--status` 能报出被预算丢弃的 VO overlay。
