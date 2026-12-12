@@ -174,3 +174,17 @@ Task: "实现 tools/rose_data/cli.py 骨架 + cmd_status"
 - 任何"解不出来就退回慢路径/跳过"的分支必须记日志说明原因（004 的教训）
 - 写目标文件之前 `manifest.json` 必须已落盘（T007 的硬约束）
 - 每次提交前跑 `run-all.ps1`，skip 不算 passed
+
+## Phase 7: Convergence
+
+<!-- Appended by /speckit-converge on 2026-12-12. IDs continue from T032; nothing above was edited. -->
+
+- [ ] T033 让 `refresh` 与 `rollback` 在游戏/客户端运行时默认拒绝写入：`_gate(..., need_game_closed=True)` 同时覆盖 `cli.py:273` 与 `cli.py:611`，需要越过时必须显式 `--force` 且日志记下"越过了哪条闸门"——目前只有 `cmd_slots` 传 `True`，两条写路径在游戏跑着时照写，per FR-015 / US1-AC5 (contradicts)
+- [ ] T034 给四个 `probe-data-*.ps1` 增加"运行前后 `Rose.exe`、`_internal\**` 的 sha256 与 size 全部不变"的断言（或抽成共享 helper），让 SC-006 有可复现证据——目前探针只哈希了皮肤表与 `DATA\FINAL`，per SC-006 / FR-001 (missing)
+- [ ] T035 把 `state.residual()` 接进 `refresh` / `slots` / `rollback` 的入口：发现未完成批次就先拒绝并指向 `rollback`，避免新批次覆盖旧半批导致前一次写入永久无法还原——目前只有 `cmd_status` 读它，per US3-AC3 (partial)
+- [ ] T036 检测"客户端正在升级"并在此时拒绝写入：判据用 `LeagueClient.exe` 存在 + `DATA\FINAL` 下 wad 被独占（`open(...,'rb')` 抛 `PermissionError`）或 mtime 在最近 60 s 内变化，报告要写明用了哪条判据，per Edge Case 1 (missing)
+- [ ] T037 当源里有、本地表没有、且该 id 不属于客户端已装皮肤时，标为 `unknown to the client` 并在报告单列，不静默写入——目前 `skins.py` 只有 `client_only`（反向），源多出的条目会被当 `added` 直接写，per Edge Case 4 (missing)
+- [ ] T038 报告里每条写入项带上 `file`、`bytes`、`backup=<batch>`，让 json/md 与日志同源——目前 `report.item` 只有 `before/after` 条目数，备份批次只出现在 `refresh:` 日志行里，per FR-017 (partial)
+- [ ] T039 真跑一次 `slots --rebuild --allow-install-dir`（需 ≥300 MB 空闲、管理员、Rose 与客户端全关），把"自检通过后替换"与"自检失败丢弃并保留旧池"两条路径都验一遍，per FR-014 / T024 (partial)
+- [ ] T040 真机跑 `refresh --all-locales`（非 dry-run）与一次含新皮肤 id 的 `refresh --locale zh_CN`，确认 SC-003 的 60 s 预算与 SC-002 的中文名逐字一致，per SC-002 / SC-003 (partial)
+- [ ] T041 为退出码 6（`SOURCE_FAILED`）、7（`NO_CAPABILITY`）、8（`GAME_RUNNING`）、9（`NO_DISK`）各构造一个最小可复现场景并写成探针断言，per contracts/cli.md (partial)
