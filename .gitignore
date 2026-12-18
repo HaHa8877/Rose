@@ -135,3 +135,8 @@ tests/bugs/baseline-injector.log
 .dsh/
 .specify/feature.json
 tests/bugs/out/
+
+# Pre-1.6 local build artifacts
+/injection/tools/LeagueToolFlop.dll
+/injection/tools/ltk_launcher.exe
+/injection/tools/hashes.game.txt

@@ -123,7 +123,7 @@ class RunState:
 def latest_batch(backup_root: Path) -> Optional[Path]:
     if not backup_root.exists():
         return None
-    batches = sorted((p for p in backup_root.iterdir() if p.is_dir()), reverse=True)
+    batches = sorted((p for p in backup_root.iterdir() if p.is_dir() and not p.name.startswith(".pending-")), reverse=True)
     return batches[0] if batches else None
 
 

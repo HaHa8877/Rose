@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import shutil
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -37,16 +38,40 @@ def stamp() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
+def replace_checked(path: Path, data: bytes) -> None:
+    """Stage on the same volume and verify before replacing the original."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            f.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        if tmp.read_bytes() != data:
+            raise OSError(f"staging verification failed for {path}")
+        os.replace(tmp, path)
+        if path.read_bytes() != data:
+            raise OSError(f"verification failed for {path}")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 @dataclass
 class FileRecord:
     rel: str        # 备份目录内的相对路径
     target: str     # 原文件的绝对路径
     sha256: str
     bytes: int
+    created: bool = False
 
     def as_dict(self) -> dict:
         return {"rel": self.rel, "target": self.target,
-                "sha256": self.sha256, "bytes": self.bytes}
+                "sha256": self.sha256, "bytes": self.bytes, "created": self.created}
 
 
 @dataclass
@@ -54,18 +79,21 @@ class Batch:
     root: Path
     batch: str
     files: List[FileRecord] = field(default_factory=list)
+    staging: Optional[Path] = None
 
     @property
     def manifest(self) -> Path:
-        return self.root / self.batch / "manifest.json"
+        return self._dir() / "manifest.json"
 
     def _dir(self) -> Path:
-        return self.root / self.batch
+        return self.staging or self.root / self.batch
 
     def add(self, target: Path) -> Optional[FileRecord]:
-        """把 target 复制进批次；文件不存在返回 None（无需备份）。"""
+        """Record absent targets too, so a rollback can undo creation."""
         if not target.exists():
-            return None
+            record = FileRecord("", str(target.absolute()), "", 0, created=True)
+            self.files.append(record)
+            return record
         rel = "files/" + target.name
         index = 1
         while (self._dir() / rel).exists():          # 同名不同目录的文件
@@ -74,8 +102,10 @@ class Batch:
         dest = self._dir() / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(target, dest)
-        record = FileRecord(rel=rel, target=str(target),
+        record = FileRecord(rel=rel, target=str(target.absolute()),
                             sha256=sha256_of(dest), bytes=dest.stat().st_size)
+        if sha256_of(target) != record.sha256:
+            raise OSError(f"backup verification failed for {target}")
         self.files.append(record)
         return record
 
@@ -88,74 +118,74 @@ class Batch:
         }
         self._dir().mkdir(parents=True, exist_ok=True)
         text = json.dumps(payload, ensure_ascii=False, indent=2)
-        with self.manifest.open("w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
+        replace_checked(self.manifest, text.encode("utf-8"))
+
+        if self.staging:
+            self.staging.rename(self.root / self.batch)
+            self.staging = None
 
     def complete(self) -> None:
         """所有目标都写完后收尾，加 `completed_at`。"""
-        try:
-            payload = json.loads(self.manifest.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
+        payload = json.loads(self.manifest.read_text(encoding="utf-8"))
         payload["completed_at"] = datetime.now().isoformat(timespec="seconds")
         text = json.dumps(payload, ensure_ascii=False, indent=2)
-        with self.manifest.open("w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
+        replace_checked(self.manifest, text.encode("utf-8"))
 
 
 def begin(root: Path) -> Batch:
-    batch = Batch(root=root, batch=stamp())
-    batch._dir().mkdir(parents=True, exist_ok=True)
-    return batch
-
-
-def restore(root: Path, batch_name: Optional[str] = None) -> "tuple[Batch, List[str]]":
-    """把最近的（或指定的）批次恢复回去，返回 (批次, 不一致的行)。"""
-    if batch_name:
-        target = root / batch_name
-    else:
-        if not root.exists():
-            raise FileNotFoundError("there is no backup to restore (%s)" % root)
-        options = sorted((p for p in root.iterdir() if p.is_dir()), reverse=True)
-        if not options:
-            raise FileNotFoundError("there is no backup to restore (%s)" % root)
-        target = options[0]
-
-    manifest = target / "manifest.json"
-    if not manifest.exists():
-        raise FileNotFoundError("%s has no manifest.json" % target.name)
-
-    payload = json.loads(manifest.read_text(encoding="utf-8"))
-    files = payload.get("files") or []
-    batch = Batch(root=root, batch=target.name)
-    problems: List[str] = []
-
-    for entry in files:
-        rel = entry.get("rel")
-        origin = entry.get("target")
-        expected = entry.get("sha256")
-        if not rel or not origin:
-            problems.append("entry without rel/target in manifest")
+    name = stamp()
+    for i in range(1000):
+        batch = Batch(root=root, batch=name if not i else f"{name}-{i:03}")
+        if (root / batch.batch).exists():
             continue
-        source = target / rel
-        if not source.exists():
-            problems.append("%s is missing from the backup" % rel)
-            continue
-        destination = Path(origin)
+        batch.staging = root / (".pending-" + batch.batch)
         try:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination)
-        except OSError as exc:
-            problems.append("%s could not be restored: %s" % (origin, exc))
+            batch._dir().mkdir(parents=True)
+            return batch
+        except FileExistsError:
             continue
-        actual = sha256_of(destination)
-        if expected and actual != expected:
-            problems.append("%s differs (expected %s, found %s)" %
-                            (destination, expected[:8], actual[:8]))
-        batch.files.append(FileRecord(rel=rel, target=origin,
-                                      sha256=actual, bytes=destination.stat().st_size))
+    raise OSError("Too many backups in one second")
+
+
+def restore(root: Path, batch_name: Optional[str] = None, *, allowed=None) -> "tuple[Batch, List[str]]":
+    from .state import latest_batch
+    target = root / batch_name if batch_name else latest_batch(root)
+    if not target or not target.is_dir():
+        raise FileNotFoundError(f"there is no backup to restore ({root})")
+    if target.resolve().parent != root.resolve() or target.is_symlink():
+        raise ValueError("invalid backup directory")
+    manifest = target / "manifest.json"
+    payload = json.loads(manifest.read_text(encoding="utf-8"))
+    batch = Batch(root, target.name)
+    pending = []
+    problems = []
+    for entry in payload["files"]:
+        path = Path(entry["target"])
+        if allowed is not None and (path not in allowed or path.resolve() != path.absolute()):
+            raise ValueError(f"unexpected restore path: {path}")
+        if entry.get("created"):
+            pending.append((path, None, entry))
+            continue
+        src = target / entry["rel"]
+        if not src.resolve().is_relative_to(target.resolve()) or not src.is_file():
+            problems.append(f"{src.name} is missing from the backup")
+            continue
+        data = src.read_bytes()
+        actual = hashlib.sha256(data).hexdigest()
+        expected = entry["sha256"]
+        if actual != expected:
+            problems.append(f"{path} differs (expected {expected[:8]}, found {actual[:8]})")
+        pending.append((path, data, entry))
+    if problems:
+        return batch, problems
+
+    for path, data, entry in pending:
+        try:
+            if data is None:
+                path.unlink(missing_ok=True)
+            else:
+                replace_checked(path, data)
+            batch.files.append(FileRecord(entry.get("rel", ""), str(path), entry.get("sha256", ""), len(data or b""), data is None))
+        except OSError as exc:
+            problems.append(f"{path} could not be restored: {exc}")
     return batch, problems

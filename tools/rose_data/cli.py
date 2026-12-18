@@ -223,10 +223,11 @@ def cmd_status(args) -> int:
 
     # ---- 皮肤表 ----
     marks = _load_marks(ctx)
-    recorded = marks.get("content_version")
+    versions = marks.get("table_versions", {})
     tables: List[dict] = []
     fresh = stale = missing = 0
     for candidate in paths_mod.LOCALE_DIRS:
+        recorded = versions.get(candidate, marks.get("content_version"))
         path = ctx.skin_table(candidate)
         local = skins_mod.load_local(path)
         if not path.exists() or not local:
@@ -300,6 +301,10 @@ def cmd_status(args) -> int:
 
     _emit(report, args)
 
+    if run_state.residual == "interrupted":
+        return DIRTY
+    if content is None:
+        return SOURCE_FAILED
     if ps.verdict == "client_ahead":
         return MISMATCH
     if stale or missing:
@@ -342,6 +347,8 @@ def cmd_refresh(args) -> int:
         wanted = [dir_name]
 
     etags = sources_mod._load_state(ctx)
+    marks = _load_marks(ctx)
+    fingerprints = marks.get("table_sha256", {})
     # Edge Case 4：源比客户端新时，新增的 id 客户端还不认识，要单独说出来。
     ps = patch_mod.detect(ctx, sources_mod.content_version(ctx))
     dry = bool(getattr(args, "dry_run", False))
@@ -356,7 +363,9 @@ def cmd_refresh(args) -> int:
         这里不写任何文件：写盘留给主线程按顺序做，备份也只有一条批次。
         """
         source = sources_mod.probe_skins(ctx, dir_name, etags)
-        if source.state == "current" and not getattr(args, "force", False):
+        local_path = ctx.skin_table(dir_name)
+        if (source.state == "current" and not getattr(args, "force", False)
+                and local_path.is_file() and fingerprints.get(dir_name) == backup_mod.sha256_of(local_path)):
             return (dir_name, "current", source, None, None)
         if source.state in ("missing", "unreachable"):
             return (dir_name, source.state, source, None, None)
@@ -364,7 +373,13 @@ def cmd_refresh(args) -> int:
         parsed, used, error = skins_mod.source_for(ctx, dir_name)
         if parsed is None:
             return (dir_name, "fetch_failed", source, None, error)
-        local = skins_mod.load_local(ctx.skin_table(dir_name))
+        local = skins_mod.load_local(local_path)
+        if local_path.is_file() and not local:
+            try:
+                if json.loads(local_path.read_text("utf-8")) != {}:
+                    raise ValueError("not a name table")
+            except (OSError, ValueError) as exc:
+                return (dir_name, "fetch_failed", source, None, f"invalid local table {local_path}: {exc}")
         table = skins_mod.diff(local, parsed, dir_name)
         table.source_locale = used
         return (dir_name, "ok", source, table, int((time.time() - started) * 1000))
@@ -436,11 +451,18 @@ def cmd_refresh(args) -> int:
         planned.append(table)
 
     if planned and not dry:
+        # Downloading can take long enough for Rose or a client update to start.
+        gate = _gate(ctx, report, "refresh", "write the skin tables",
+                     need_game_closed=True, check_residual=True, check_upgrade=True,
+                     allow_running=args.allow_running, ignore_residual=args.ignore_residual)
+        if gate is not None:
+            _emit(report, args)
+            return gate
         if batch is None:
             batch = backup_mod.begin(ctx.backup_root)
-        for table in planned:
-            batch.add(ctx.skin_table(table.locale_dir))
         try:
+            for table in planned:
+                batch.add(ctx.skin_table(table.locale_dir))
             batch.commit()
         except OSError as exc:
             logs.refuse("refresh", "skin tables",
@@ -452,15 +474,17 @@ def cmd_refresh(args) -> int:
             _emit(report, args)
             return DIRTY
 
+        write_failed = False
         written = 0
         total_bytes = 0
         for table in planned:
             path = ctx.skin_table(table.locale_dir)
             text = skins_mod.serialise(table.table)
             try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text, encoding="utf-8")
+                backup_mod.replace_checked(path, text.encode("utf-8"))
             except OSError as exc:
+                failed += 1
+                write_failed = True
                 logs.refuse("refresh", "locale %s" % table.locale_dir,
                             "could not write %s (%s)" % (path, exc),
                             "check that the file is not open, then run refresh again")
@@ -476,20 +500,23 @@ def cmd_refresh(args) -> int:
                             after="%d entries" % table.total,
                             detail="%s, %d B, backup=%s"
                                    % (path.name, len(text.encode("utf-8")), batch.batch))
-        batch.complete()
+        if not write_failed:
+            batch.complete()
         logs.log("refresh", "wrote %d file(s) %d B, backup=%s"
                  % (written, total_bytes, batch.batch))
-    elif planned and dry:
-        logs.log("refresh", "would write %d file(s) (dry run)" % len(planned))
 
-    marks = _load_marks(ctx)
-    content = sources_mod.content_version(ctx)
-    if content and not dry:
-        marks["content_version"] = content
-        marks["marked_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-        _save_marks(ctx, marks)
-
-    sources_mod.save_state(ctx, etags)
+    if not dry and not failed:
+        versions = marks.setdefault("table_versions", {})
+        for name in wanted:
+            fingerprints[name] = backup_mod.sha256_of(ctx.skin_table(name))
+            if ps.content_version:
+                versions[name] = ps.content_version
+        marks["table_sha256"] = fingerprints
+        marks["schema"] = "rose-tables/2"
+        if marks != _load_marks(ctx):
+            _save_marks(ctx, marks)
+        if etags != sources_mod._load_state(ctx):
+            sources_mod.save_state(ctx, etags)
 
     logs.log("refresh", "%d skipped, %d failed" % (skipped, failed))
     _emit(report, args)
@@ -692,7 +719,10 @@ def cmd_rollback(args) -> int:
         _emit(report, args)
         return gate
     try:
-        batch, problems = backup_mod.restore(ctx.backup_root, getattr(args, "batch", None))
+        allowed = {ctx.skin_table(name).absolute() for name in paths_mod.LOCALE_DIRS}
+        if not getattr(args, "tables_only", False):
+            allowed.add(ctx.slot_pool_path.absolute())
+        batch, problems = backup_mod.restore(ctx.backup_root, getattr(args, "batch", None), allowed=allowed)
     except FileNotFoundError as exc:
         logs.refuse("rollback", "backup", str(exc), "rollback after the first write")
         report_mod.item(report, "backup", "refused", detail=str(exc),
@@ -708,7 +738,7 @@ def cmd_rollback(args) -> int:
 
     restored = len(batch.files)
     differ = sum(1 for line in problems if " differs (" in line)
-    matched = restored - differ
+    matched = restored if not problems else 0
     logs.log("rollback", "restored %d file(s), %d match, %d differ"
              % (restored, matched, differ))
     for line in problems:
@@ -716,6 +746,14 @@ def cmd_rollback(args) -> int:
     if not problems:
         # 还原干净了才算这一批"写完"；否则 unfinished 标记留着，写入闸门继续拦。
         batch.complete()
+        marks = _load_marks(ctx)
+        for record in batch.files:
+            name = Path(record.target).parent.name
+            if name in paths_mod.LOCALE_DIRS:
+                marks.get("table_sha256", {}).pop(name, None)
+                marks.setdefault("table_versions", {})[name] = "restored"
+        if marks:
+            _save_marks(ctx, marks)
     report_mod.item(report, "backup", "ok" if not problems else "failed",
                     detail="batch %s" % batch.batch,
                     retry="" if not problems else "rollback --batch %s" % batch.batch)
@@ -798,6 +836,7 @@ def build_parser() -> argparse.ArgumentParser:
     rollback = subs.add_parser("rollback", help="回滚到上次更新之前")
     _common(rollback)
     rollback.add_argument("--batch", default=None, help="指定批次名（默认最近一次）")
+    rollback.add_argument("--tables-only", action="store_true", help="仅允许恢复名称表")
     _write_switches(rollback)
     rollback.set_defaults(func=cmd_rollback)
 
