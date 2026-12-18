@@ -280,12 +280,8 @@ def get_desktop_user_desktop_dir() -> Path:
 
 def get_skins_dir() -> Path:
     """
-    The package cache — not a library.
-
-    Since 007 this folder holds only the skins that were actually used, filled on demand by
-    `skinlib` and pruned to a budget. Nothing enumerates it to build a list of "what is available":
-    the available list comes from the remote catalogue (`skinlib.catalog`). The injector reads it
-    because that is where it looks for a `.fantome`, which is the one reason the path still exists.
+    Get the skins directory path.
+    Creates the directory if it doesn't exist.
     """
     skins_dir = get_user_data_dir() / "skins"
     skins_dir.mkdir(parents=True, exist_ok=True)
@@ -294,12 +290,8 @@ def get_skins_dir() -> Path:
 
 def get_classic_skins_dir() -> Path:
     """
-    The old Rift Classic mirror (LeagueSkins' classic/ folder). Deprecated, read-only.
-
-    007 stopped downloading into it, and 006 established that it is *not* a copy of `skins`
-    (1,691 files share a name, only 3 are byte-identical). It is therefore left alone: no code
-    writes here any more, and nothing deletes it automatically. A player who wants the space back
-    is told how much it holds and decides for themselves.
+    Get the Rift Classic skins directory path (LeagueSkins' classic/ folder).
+    Creates the directory if it doesn't exist.
     """
     classic_dir = get_user_data_dir() / "classic"
     classic_dir.mkdir(parents=True, exist_ok=True)
@@ -318,7 +310,7 @@ def get_state_dir() -> Path:
 
 def get_injection_dir() -> Path:
     """
-    Get the injection directory path for mods and overlays.
+    Get the injection directory path (the mods an injection applies).
     Creates the directory if it doesn't exist.
     """
     injection_dir = get_user_data_dir() / "injection"
@@ -350,14 +342,6 @@ def get_app_dir() -> Path:
         # Running as script
         # __file__ is utils/core/paths.py, so we need to go up 3 levels to get to root
         return Path(__file__).parent.parent.parent
-
-
-def get_tools_dir() -> Path:
-    """Where Rose's injection tools are (ltk_launcher.exe, LeagueToolFlop.dll):
-    inside the bundle of a built Rose, beside the sources otherwise."""
-    if getattr(sys, 'frozen', False):
-        return Path(sys._MEIPASS) / "injection" / "tools"
-    return get_app_dir() / "injection" / "tools"
 
 
 def get_assets_dir() -> Path:

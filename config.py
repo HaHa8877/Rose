@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 # APPLICATION METADATA
 # =============================================================================
 
-APP_VERSION = "1.5.10"                          # Application version
+APP_VERSION = "1.6.3"                           # Application version
 APP_USER_AGENT = f"Rose/{APP_VERSION}"  # User-Agent header for HTTP requests
 GAME_EXECUTABLE_NAMES = ("League of Legends.exe", "League of Legends (TM) Client.exe")
 
@@ -226,12 +226,13 @@ FALLBACK_LOADOUT_MS_DEFAULT = 0             # Fallback countdown duration (ms)
 # Skin injection timing
 SKIN_THRESHOLD_MS_DEFAULT = 300             # Time before loadout ends to write skin (ms)
 # The injection threshold: how long before the countdown ends the selected skin
-# is taken for the injection. A skin changed after it is ignored, so the one
-# picked before it (already staged in LTK Manager) is the one applied: with
-# less than a second, a late change could not be installed before the game.
-INJECTION_THRESHOLD_MIN_S = 1.0
+# is taken for the injection. A skin changed after it is ignored. Writing the
+# skin into the game's files takes ~0.1 s; the threshold must also leave the
+# client time to confirm the base skin Rose forces (about a second in a
+# matchmade game, see injection.config.base_skin_tracker).
+INJECTION_THRESHOLD_MIN_S = 0.35
 INJECTION_THRESHOLD_MAX_S = 2.0
-INJECTION_THRESHOLD_DEFAULT_S = 1.0
+INJECTION_THRESHOLD_DEFAULT_S = 0.5
 
 
 def clamp_injection_threshold(value) -> float:
@@ -293,7 +294,6 @@ INJECTION_LOCK_TIMEOUT_S = 2.0          # Timeout for acquiring injection lock
 # Main loop watchdog timeouts (seconds)
 MAIN_LOOP_STALL_THRESHOLD_S = 5.0       # Threshold for detecting main loop stalls
 MAIN_LOOP_FORCE_QUIT_TIMEOUT_S = 2.0    # Timeout before forcing quit when stop flag is set
-UNINSTALL_CLEANUP_DEADLINE_S = 120
 CHROMA_PANEL_PROCESSING_THRESHOLD_S = 1.0  # Warning threshold for chroma panel processing
 
 # Process priority settings
@@ -369,7 +369,6 @@ _IS_DEV_BUILD = bool(getattr(sys, "frozen", False)) and (
     "rosedev" in Path(sys.executable).stem.lower() or "rose-dev" in Path(sys.executable).stem.lower()
 )
 SINGLE_INSTANCE_MUTEX_NAME = r"Local\RoseDevSingleInstance" if _IS_DEV_BUILD else r"Local\RoseSingleInstance"
-MOD_MIGRATION_MUTEX_NAME = r"Local\RoseModMigration"
 
 # Log file patterns (handles .log files)
 LOG_FILE_PATTERN = "rose_*.log*"

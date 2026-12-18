@@ -6,9 +6,11 @@
  */
 (function initSettingsPanel() {
   const LOG_PREFIX = "[Rose-SettingsPanel]";
-  const DISCORD_INVITE_URL = "https://discord.com/invite/roseskins";
-  const KOFI_URL = "https://ko-fi.com/roseapp";
-  const GITHUB_URL = "https://github.com/Alban1911/Rose";
+  const SETTINGS_LINKS = [
+    ["Discord", "https://discord.com/invite/roseskins"],
+    ["Ko-Fi", "https://ko-fi.com/roseapp"],
+    ["GitHub", "https://github.com/Alban1911/Rose"],
+  ];
 
   const PANEL_ID = "rose-settings-panel";
   const FLYOUT_ID = "rose-settings-flyout";
@@ -62,16 +64,16 @@
   }
 
   // Injection threshold range (seconds), as Rose enforces it (config.py): a
-  // skin changed after the threshold is ignored, so the one staged before it
-  // is applied. Under a second, a late change could not make the game.
-  const THRESHOLD_MIN_S = 1.0;
+  // skin or a custom mod changed after the threshold is ignored. The threshold
+  // leaves the client time to confirm the base skin Rose forces before the
+  // game starts.
+  const THRESHOLD_MIN_S = 0.35;
   const THRESHOLD_MAX_S = 2.0;
-  const THRESHOLD_DEFAULT_S = 1.0;
+  const THRESHOLD_DEFAULT_S = 0.5;
 
   let settingsPanel = null;
   let currentSettings = {
     threshold: THRESHOLD_DEFAULT_S,
-    monitorAutoResumeTimeout: 60,
     autostart: false,
     hideEmptyCategories: false,
     gamePath: "",
@@ -783,17 +785,232 @@
       opacity: 1 !important;
     }
 
+    /* -- Manage custom mods: the warning of mods to refresh */
+    #manage-custom-mods-dropdown .rose-refresh-option {
+      display: none !important;
+    }
+    #manage-custom-mods-dropdown.rose-has-refresh .rose-refresh-option {
+      display: block !important;
+      color: #f0b232 !important;
+    }
+    #rose-manage-refresh-badge {
+      display: none;
+      position: absolute;
+      top: -8px;
+      right: -8px;
+      z-index: 2;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      box-sizing: border-box;
+      border-radius: 9px;
+      background: #f0b232;
+      box-shadow: 0 0 0 2px #010a13, 0 0 8px rgba(240, 178, 50, 0.6);
+      color: #1e2328;
+      font-family: "LoL Display", "Spiegel", sans-serif;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 18px;
+      text-align: center;
+      pointer-events: none;
+    }
+
+    /* -- Manage custom mods: the lists */
+    .rose-manage-dialog .dialog-header {
+      margin-bottom: 0;
+      padding-bottom: 14px;
+      border-bottom: 1px solid transparent;
+      border-image: linear-gradient(to right, transparent, #785a28 20%, #c8aa6e 50%, #785a28 80%, transparent) 1;
+    }
+    .rose-manage-dialog .dialog-title-wrapper {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.075em;
+      text-transform: uppercase;
+      color: #f0e6d2;
+    }
+    .rose-manage-list {
+      max-height: 60vh;
+      margin-top: 6px;
+      padding-right: 4px;
+      overflow-x: hidden;
+      overflow-y: auto;
+    }
+    .rose-manage-list::-webkit-scrollbar {
+      width: 6px;
+    }
+    .rose-manage-list::-webkit-scrollbar-thumb {
+      background: #785a28;
+      border-radius: 3px;
+    }
+    .rose-manage-list::-webkit-scrollbar-thumb:hover {
+      background: #c8aa6e;
+    }
+    .rose-manage-empty {
+      padding: 28px 20px;
+      color: #a09b8c;
+      font-family: "Beaufort for LOL", serif;
+      text-align: center;
+    }
+    .mod-manage-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      background: #010a13;
+      border-bottom: 1px solid rgba(120, 90, 40, 0.6);
+    }
+    .mod-manage-select-all {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #a09b8c;
+      font-size: 12px;
+      letter-spacing: 0.025em;
+      cursor: pointer;
+    }
+    .mod-manage-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 56px;
+      padding: 8px 12px;
+      box-sizing: border-box;
+      border-bottom: 1px solid rgba(120, 90, 40, 0.25);
+      border-left: 2px solid transparent;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .mod-manage-row:hover {
+      background: rgba(200, 170, 110, 0.07);
+      border-left-color: #c8aa6e;
+    }
+    .mod-manage-row.needs-refresh {
+      border-left-color: #f0b232;
+      background: rgba(240, 178, 50, 0.05);
+    }
+    .mod-manage-row.is-missing .mod-manage-name,
+    .mod-manage-row.is-missing .mod-manage-thumb {
+      opacity: 0.5;
+    }
+    .mod-manage-info {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .mod-manage-check {
+      flex: 0 0 auto;
+      cursor: pointer;
+    }
+    .mod-manage-thumb {
+      flex: 0 0 40px;
+      width: 40px;
+      height: 40px;
+      object-fit: cover;
+      border-radius: 50%;
+      border: 1px solid #785a28;
+      box-shadow: 0 0 0 1px #010a13 inset;
+    }
+    .mod-manage-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .mod-manage-name {
+      overflow: hidden;
+      color: #f0e6d2;
+      font-family: "Beaufort for LOL", serif;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.025em;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .mod-manage-kind {
+      color: #a09b8c;
+      font-size: 11px;
+      line-height: 14px;
+    }
+    .mod-refresh-tag {
+      align-self: flex-start;
+      color: #f0b232;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      line-height: 14px;
+      text-transform: uppercase;
+    }
+    .mod-manage-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+    }
+    .mod-refresh-button {
+      flex: 0 0 auto;
+      background: rgba(240, 178, 50, 0.1);
+      border: 1px solid rgba(240, 178, 50, 0.7);
+      border-radius: 2px;
+      color: #f0b232;
+      font-family: "Beaufort for LOL", serif;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.075em;
+      text-transform: uppercase;
+      padding: 6px 12px;
+      cursor: pointer;
+      transition: background 0.2s, border-color 0.2s, color 0.2s;
+    }
+    .mod-refresh-button:hover:not(:disabled) {
+      background: rgba(240, 178, 50, 0.22);
+      border-color: #f0b232;
+      color: #ffd980;
+    }
+    .mod-refresh-button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    .mods-refresh-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px;
+      border-bottom: 1px solid rgba(120, 90, 40, 0.6);
+    }
+    .mods-refresh-banner-text {
+      color: #f0e6d2;
+      font-size: 13px;
+      line-height: 18px;
+    }
+    .mods-refresh-note {
+      padding: 8px 12px 0;
+      color: #a09b8c;
+      font-size: 11px;
+      line-height: 14px;
+    }
+
     /* Delete button in the manage-mods list rows */
     #${FLYOUT_ID} .mod-delete-button,
     .mod-delete-button {
       flex: 0 0 auto;
       background: transparent;
       border: 1px solid rgba(255, 107, 107, 0.5);
-      border-radius: 3px;
+      border-radius: 2px;
       color: #ff6b6b;
       font-family: "Beaufort for LOL", serif;
-      font-size: 12px;
-      padding: 6px 14px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.075em;
+      text-transform: uppercase;
+      padding: 6px 12px;
       cursor: pointer;
       transition: background 0.2s, border-color 0.2s, color 0.2s;
     }
@@ -831,11 +1048,14 @@
       flex: 0 0 auto;
       background: transparent;
       border: 1px solid rgba(200, 170, 110, 0.5);
-      border-radius: 3px;
+      border-radius: 2px;
       color: #c8aa6e;
       font-family: "Beaufort for LOL", serif;
-      font-size: 12px;
-      padding: 6px 14px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.075em;
+      text-transform: uppercase;
+      padding: 6px 12px;
       cursor: pointer;
       transition: background 0.2s, border-color 0.2s, color 0.2s;
     }
@@ -1417,8 +1637,119 @@
       cursor: default;
     }
 
-    /* Shown while Rose imports a picked mod */
-    #rose-mod-import-loading {
+    /* The maps offered when a map mod is added, as the client shows its game
+       modes: each one's emblem, lit on hover, and its name. One is picked */
+    .rose-map-grid {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      padding: 10px 0 6px;
+    }
+    .rose-map-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 150px;
+      padding: 12px 8px 10px;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      background: transparent;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .rose-map-card:hover,
+    .rose-map-card:focus-visible {
+      border-color: #c8aa6e;
+      background: rgba(200, 170, 110, 0.08);
+      outline: none;
+    }
+    .rose-map-emblem {
+      position: relative;
+      width: 110px;
+      height: 110px;
+    }
+    .rose-map-emblem img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      transition: opacity 0.2s;
+    }
+    .rose-map-emblem img.is-hover,
+    .rose-map-card:hover .rose-map-emblem img.is-default.has-hover,
+    .rose-map-card:focus-visible .rose-map-emblem img.is-default.has-hover {
+      opacity: 0;
+    }
+    .rose-map-card:hover .rose-map-emblem img.is-hover,
+    .rose-map-card:focus-visible .rose-map-emblem img.is-hover {
+      opacity: 1;
+    }
+    .rose-map-name {
+      margin-top: 8px;
+      font-family: "Beaufort for LOL", serif;
+      font-size: 13px;
+      letter-spacing: 0.05em;
+      line-height: 1.25;
+      color: #a09b8c;
+      text-align: center;
+    }
+    .rose-map-card:hover .rose-map-name,
+    .rose-map-card:focus-visible .rose-map-name {
+      color: #f0e6d2;
+    }
+
+    /* Patch notes: the release notes of this version, as GitHub publishes them */
+    .rose-notes-head {
+      color: #f0e6d2;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+    }
+    .rose-notes-date {
+      margin-top: 2px;
+      color: #a09b8c;
+      font-size: 12px;
+    }
+    .rose-notes-body {
+      margin-top: 12px;
+      padding-right: 6px;
+      color: #cdbe91;
+      font-family: "LoL Body", "Spiegel", Arial, sans-serif;
+      font-size: 13px;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+    .rose-notes-heading {
+      margin: 12px 0 4px;
+      color: #c8aa6e;
+      font-family: "Beaufort for LOL", serif;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    .rose-notes-heading:first-child {
+      margin-top: 0;
+    }
+    .rose-notes-bullet {
+      position: relative;
+      padding-left: 14px;
+    }
+    .rose-notes-bullet::before {
+      content: "\\2022";
+      position: absolute;
+      left: 2px;
+      color: #785a28;
+    }
+    .rose-notes-gap {
+      height: 8px;
+    }
+
+    /* Shown while Rose imports a picked mod, and while it refreshes mods */
+    #rose-mod-import-loading,
+    #rose-mods-refresh-loading {
       position: fixed;
       top: 0;
       left: 0;
@@ -1457,18 +1788,47 @@
     @keyframes roseModImportSpin {
       to { transform: rotate(360deg); }
     }
-    /* Once added: a green check draws itself, then the whole overlay fades out */
-    #rose-mod-import-loading.is-done {
-      pointer-events: none;
+    /* Once added: a green check draws itself, then the whole overlay fades out.
+       It keeps the clicks until it is gone (one on it closes it): the client
+       behind is not clickable through a window still on screen */
+    #rose-mod-import-loading.is-done,
+    #rose-mods-refresh-loading.is-done {
       animation: roseModImportFadeOut 0.25s ease 1.25s forwards;
     }
+    /* A failed import, or a mod added with parts missing, does not fade: it
+       stays until the user closes it (the second says it was understood) */
     #rose-mod-import-loading.is-done.has-errors,
-    #rose-mod-import-loading.is-done.has-notes {
+    #rose-mod-import-loading.is-done.has-warning,
+    #rose-mods-refresh-loading.is-done.has-errors {
       animation: none;
     }
-    /* A failed import or a mod the game will reject stays until closed */
-    #rose-mod-import-loading.is-done.has-errors {
-      pointer-events: auto;
+    /* Another note to read: it fades the same way, later (MOD_IMPORT_NOTES_MS) */
+    #rose-mod-import-loading.is-done.has-notes:not(.has-errors):not(.has-warning),
+    #rose-mods-refresh-loading.is-done.has-notes:not(.has-errors) {
+      animation: roseModImportFadeOut 0.4s ease 4.6s forwards;
+    }
+    /* The refresh of several mods: how far it is, and a way out */
+    .rose-mods-refresh-count {
+      color: #a09b8c;
+      font-size: 12px;
+    }
+    .rose-mods-refresh-bar {
+      width: 100%;
+      height: 4px;
+      background: rgba(200, 170, 110, 0.2);
+    }
+    .rose-mods-refresh-bar > div {
+      width: 0;
+      height: 100%;
+      background: #c8aa6e;
+      transition: width 0.3s ease;
+    }
+    .rose-mod-import-close:disabled,
+    .rose-mod-import-close:disabled:hover {
+      opacity: 0.5;
+      cursor: default;
+      border-color: #463714;
+      color: #cdbe91;
     }
     .rose-mod-import-close {
       padding: 4px 16px;
@@ -1515,6 +1875,11 @@
       font-size: 30px;
       font-weight: bold;
     }
+    /* A mod added with parts that cannot be applied: the check's circle,
+       drawn the same way, with an exclamation mark, in amber */
+    .rose-mod-import-check.is-warning {
+      stroke: #f0b232;
+    }
     @keyframes roseModImportDraw {
       to { stroke-dashoffset: 0; }
     }
@@ -1551,8 +1916,11 @@
     .rose-mod-import-messages .is-error {
       color: #ff9a9a;
     }
-    .rose-mod-import-messages .is-repaired {
-      color: #9fe3a8;
+    .rose-mod-import-messages .is-note {
+      color: #f0e6d2;
+    }
+    .rose-mod-import-messages .is-warning {
+      color: #a09b8c;
     }
   `;
   }
@@ -1578,7 +1946,6 @@
   function handleSettingsData(payload) {
     currentSettings = {
       threshold: Math.max(THRESHOLD_MIN_S, Math.min(THRESHOLD_MAX_S, payload.threshold || THRESHOLD_DEFAULT_S)),
-      monitorAutoResumeTimeout: payload.monitorAutoResumeTimeout || 60,
       autostart: payload.autostart || false,
       hideEmptyCategories: payload.hideEmptyCategories || false,
       gamePath: payload.gamePath || "",
@@ -1609,6 +1976,11 @@
   let diagnosticsDialog = null;
   let diagnosticsState = { errors: [], path: "", settingsSnapshot: null, baseSkinStats: null, sessionStart: null };
   let errorBadgeState = { hasErrors: false, count: 0 };
+  // The mods to refresh (see "Mods to refresh" below): the Rose icon's count reads it too
+  let modsRefreshState = { mods: [], running: false, allowed: true };
+  let modsRefreshProgress = "";
+  let modsRefreshing = new Set();  // the ids asked for, until Rose answers
+  let modsRefreshOverlayHidden = false;  // put away for this run (a match was found)
   let _badgeObserverStarted = false;
   let _pendingSave = null;
   let _diagnosticsPollId = null;
@@ -1625,15 +1997,12 @@
   }
 
   function _diagnosticsCategory(e) {
-    if (e?.code === 'LOW_DISK_SPACE') return 'disk_space';
     const raw = String(e?.text || e?.msg || "").trim();
     const code = String(e?.code || "").trim();
 
     if (code === "BASE_SKIN_FORCE_SLOW" || code === "BASE_SKIN_VERIFY_FAILED") return "injection_threshold";
-    if (code === "AUTO_RESUME_TRIGGERED" || code === "MONITOR_AUTO_RESUME_TIMEOUT") return "monitor_timeout";
 
     if (/Injection\s*Threshold/i.test(raw)) return "injection_threshold";
-    if (/Auto-Resume Timeout/i.test(raw) || /Monitor Auto-Resume Timeout/i.test(raw)) return "monitor_timeout";
 
     return "other";
   }
@@ -1642,10 +2011,6 @@
     const snap = diagnosticsState?.settingsSnapshot || null;
     const snapThreshold =
       typeof snap?.threshold === "number" && Number.isFinite(snap.threshold) ? snap.threshold : null;
-    const snapTimeout =
-      typeof snap?.monitorAutoResumeTimeout === "number" && Number.isFinite(snap.monitorAutoResumeTimeout)
-        ? snap.monitorAutoResumeTimeout
-        : null;
 
     if (category === "injection_threshold") {
       // Prefer explicit recommendation if present.
@@ -1655,16 +2020,6 @@
       if (recs.length) return _clamp(Math.max(...recs), THRESHOLD_MIN_S, THRESHOLD_MAX_S);
       // Otherwise: stable heuristic based on the settings at the time diagnostics were fetched.
       if (typeof snapThreshold === "number") return _clamp(snapThreshold + 0.25, THRESHOLD_MIN_S, THRESHOLD_MAX_S);
-      return null;
-    }
-
-    if (category === "monitor_timeout") {
-      // Prefer explicit recommendation if present (support multiple field names defensively).
-      const recs = (errors || [])
-        .map((e) => e?.recommendedMonitorTimeoutS ?? e?.recommendedTimeoutS ?? e?.recommendedAutoResumeTimeoutS)
-        .filter((v) => typeof v === "number" && Number.isFinite(v));
-      if (recs.length) return _clamp(Math.max(...recs), 20, 180);
-      if (typeof snapTimeout === "number") return _clamp(Math.max(snapTimeout + 30, 90), 20, 180);
       return null;
     }
 
@@ -1684,8 +2039,6 @@
     }
 
     const curThreshold = typeof currentSettings?.threshold === "number" ? currentSettings.threshold : null;
-    const curTimeout =
-      typeof currentSettings?.monitorAutoResumeTimeout === "number" ? currentSettings.monitorAutoResumeTimeout : null;
 
     const resolved = new Set();
     for (const [cat, list] of byCat.entries()) {
@@ -1693,8 +2046,6 @@
       if (rec == null) continue;
 
       if (cat === "injection_threshold" && typeof curThreshold === "number" && curThreshold >= (rec - 1e-6)) {
-        resolved.add(cat);
-      } else if (cat === "monitor_timeout" && typeof curTimeout === "number" && curTimeout >= (rec - 1e-6)) {
         resolved.add(cat);
       }
     }
@@ -1724,7 +2075,6 @@
       currentSettings && typeof currentSettings === "object"
         ? {
             threshold: currentSettings.threshold,
-            monitorAutoResumeTimeout: currentSettings.monitorAutoResumeTimeout,
           }
         : null;
     diagnosticsState = {
@@ -1750,7 +2100,6 @@
 
     const snap = diagnosticsState?.settingsSnapshot || null;
     const snapThreshold = typeof snap?.threshold === "number" ? snap.threshold : null;
-    const snapTimeout = typeof snap?.monitorAutoResumeTimeout === "number" ? snap.monitorAutoResumeTimeout : null;
 
     const byCat = new Map();
     for (const e of all) {
@@ -1768,10 +2117,6 @@
       if (cat === "injection_threshold") {
         const saved = typeof values.threshold === "number" ? values.threshold : null;
         const increased = typeof snapThreshold === "number" ? saved != null && saved > (snapThreshold + eps) : true;
-        if (saved != null && saved >= (rec - eps) && increased) resolved.push(cat);
-      } else if (cat === "monitor_timeout") {
-        const saved = typeof values.monitorAutoResumeTimeout === "number" ? values.monitorAutoResumeTimeout : null;
-        const increased = typeof snapTimeout === "number" ? saved != null && saved > (snapTimeout + eps) : true;
         if (saved != null && saved >= (rec - eps) && increased) resolved.push(cat);
       }
     }
@@ -1919,6 +2264,24 @@
       } else if (badge) {
         badge.remove();
       }
+
+      // Mods to refresh: an amber dot on the icon's lower corner, no count
+      // (Manage custom mods says how many; the red warning above is for errors)
+      const stale = (modsRefreshState.mods || []).length;
+      let refreshBadge = host.querySelector("#rose-refresh-badge");
+      if (stale > 0) {
+        if (!refreshBadge) {
+          refreshBadge = document.createElement("div");
+          refreshBadge.id = "rose-refresh-badge";
+          refreshBadge.style.cssText = "position:absolute;bottom:-5px;right:-7px;width:10px;height:10px;"
+            + "border-radius:50%;background:#f0b232;"
+            + "box-shadow:0 0 0 2px #010a13,0 0 8px 1px rgba(240,178,50,0.8);"
+            + "pointer-events:none;z-index:2;";
+          host.appendChild(refreshBadge);
+        }
+      } else if (refreshBadge) {
+        refreshBadge.remove();
+      }
     }
 
     // Troubleshooting button: glows red, with the error count after its label
@@ -2018,6 +2381,8 @@
     return path.trim().length > 0;
   }
 
+  let closeOpenLanguageMenu = null;
+
   // Language of Rose's menus: a code badge in the corner of Settings, applied as soon as it is picked
   function createLanguagePicker() {
     const i18n = window.RoseI18n;
@@ -2034,25 +2399,29 @@
     badge.title = `${t("Language:")} ${setting === "auto" ? t("Auto (client language)") : languages[setting] || setting}`;
     picker.appendChild(badge);
 
-    const menu = document.createElement("div");
-    menu.className = "rose-language-menu";
-    [["auto", t("Auto (client language)")], ...Object.entries(languages)].forEach(([value, name]) => {
-      const item = document.createElement("div");
-      item.className = "rose-language-item";
-      if (value === setting) item.classList.add("selected");
-      const code = document.createElement("span");
-      code.className = "rose-language-code";
-      code.textContent = value === "auto" ? "AUTO" : languageBadge(value);
-      const label = document.createElement("span");
-      label.textContent = name;
-      item.append(code, label);
-      item.addEventListener("click", (e) => {
-        e.stopPropagation();
-        close();
-        if (value !== setting && bridge) bridge.send({ type: "language-save", language: value });
+    let menu = null;
+    function buildMenu() {
+      const list = document.createElement("div");
+      list.className = "rose-language-menu";
+      [["auto", t("Auto (client language)")], ...Object.entries(languages)].forEach(([value, name]) => {
+        const item = document.createElement("div");
+        item.className = "rose-language-item";
+        if (value === setting) item.classList.add("selected");
+        const code = document.createElement("span");
+        code.className = "rose-language-code";
+        code.textContent = value === "auto" ? "AUTO" : languageBadge(value);
+        const label = document.createElement("span");
+        label.textContent = name;
+        item.append(code, label);
+        item.addEventListener("click", (e) => {
+          e.stopPropagation();
+          close();
+          if (value !== setting && bridge) bridge.send({ type: "language-save", language: value });
+        });
+        list.appendChild(item);
       });
-      menu.appendChild(item);
-    });
+      return list;
+    }
 
     const onOutside = (e) => {
       if (!picker.contains(e.target) && !menu.contains(e.target)) close();
@@ -2063,6 +2432,9 @@
     // The list opens in <body>, above the whole panel: League's dropdowns
     // further down the panel would cover it otherwise
     function open() {
+      closeLanguageMenu();
+      if (!menu) menu = buildMenu();
+      closeOpenLanguageMenu = close;
       const rect = badge.getBoundingClientRect();
       menu.style.top = `${Math.round(rect.bottom + 6)}px`;
       menu.style.right = `${Math.round(window.innerWidth - rect.right)}px`;
@@ -2080,6 +2452,7 @@
       document.removeEventListener("mousedown", onOutside, true);
       document.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", close);
+      if (closeOpenLanguageMenu === close) closeOpenLanguageMenu = null;
     }
     badge.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -2091,7 +2464,7 @@
 
   // The language list lives in <body>: it goes with the panel it was opened from
   function closeLanguageMenu() {
-    document.querySelectorAll(".rose-language-menu").forEach((menu) => menu.remove());
+    if (closeOpenLanguageMenu) closeOpenLanguageMenu();
   }
 
   // The (i) icon whose tooltip is shown. One listener pair for every panel
@@ -2356,7 +2729,7 @@
     thresholdLabelText.textContent = t("Injection Threshold (seconds):");
     thresholdLabel.appendChild(
       createTooltipButton(
-        t("Injection threshold is the time window during which the app considers your last hovered skin as the one to inject.\n\nFor example, if your injection threshold is set to 1 second, whichever skin you were hovering 1 second before champ select ends will be the one injected.\n\nIf your PC or connection is on the slower side, you may need to fine-tune this value."),
+        t("The injection threshold is how long before the end of champion select Rose takes your selection: the skin you are hovering and your custom mods. Rose then writes it into the game's files just before the game starts, and puts the original files back after the game.\n\nFor example, at 0.5 seconds, what is selected 0.5 seconds before champion select ends is what you get in game. From that moment the Custom mods button is greyed out: a later change would not be applied.\n\nRose prepares your selection in the background while you choose. Selecting or deselecting mods in the last moments of champion select can leave it too little time, and a mod may then be missing from that game. Make your choices a few seconds before the end.\n\nIf your PC or connection is on the slower side, you may need to raise this value (0.35 to 2 seconds)."),
         t("Injection threshold info")
       )
     );
@@ -2366,7 +2739,12 @@
     const thresholdValue = document.createElement("span");
     thresholdValue.className = "settings-value";
     thresholdValue.id = "threshold-value";
-    thresholdValue.textContent = `${THRESHOLD_DEFAULT_S.toFixed(2)} s`;
+    // Built at the value Rose last sent, not the default: the knob would slide
+    // from the default to it each time the panel opens
+    const thresholdShown = _clamp(
+      typeof currentSettings?.threshold === "number" ? currentSettings.threshold : THRESHOLD_DEFAULT_S,
+      THRESHOLD_MIN_S, THRESHOLD_MAX_S);
+    thresholdValue.textContent = `${thresholdShown.toFixed(2)} s`;
     thresholdLabel.appendChild(thresholdValue);
 
     // Create slider container with League of Legends style
@@ -2389,7 +2767,7 @@
     // The slider counts hundredths of a second
     thresholdSlider.min = String(Math.round(THRESHOLD_MIN_S * 100));
     thresholdSlider.max = String(Math.round(THRESHOLD_MAX_S * 100));
-    thresholdSlider.value = String(Math.round(THRESHOLD_DEFAULT_S * 100));
+    thresholdSlider.value = String(Math.round(thresholdShown * 100));
     thresholdSlider.style.width = "100%";
     thresholdSlider.style.height = "100%";
     thresholdSlider.style.opacity = "0";
@@ -2419,7 +2797,7 @@
     thresholdTrack.style.background = "#1e2328";
 
     // Calculate initial position for threshold slider
-    const thresholdInitialValue = Math.round(THRESHOLD_DEFAULT_S * 100);
+    const thresholdInitialValue = Math.round(thresholdShown * 100);
     const thresholdMin = Math.round(THRESHOLD_MIN_S * 100);
     const thresholdMax = Math.round(THRESHOLD_MAX_S * 100);
     const thresholdPercentage = ((thresholdInitialValue - thresholdMin) / (thresholdMax - thresholdMin)) * 100;
@@ -2470,154 +2848,32 @@
 
     form.appendChild(thresholdSection);
 
-    // Monitor auto-resume timeout section
-    const timeoutSection = document.createElement("div");
-    timeoutSection.className = "settings-section";
-
-    const timeoutLabel = document.createElement("label");
-    timeoutLabel.className = "settings-label";
-    const timeoutLabelText = document.createElement("span");
-    timeoutLabelText.textContent = t("Monitor Auto-Resume Timeout (seconds):");
-    timeoutLabel.appendChild(
-      createTooltipButton(
-        t("How long Rose may hold the game while LTK Manager prepares your skin.\n\nWhen LTK Manager is not ready before the game starts, Rose freezes the game, then restarts it and reconnects you once LTK Manager is ready. Past this time, the game starts without the skin.\n\nIf you use heavy mods, you may need a higher value."),
-        t("Auto-resume info")
-      )
-    );
-    timeoutLabel.appendChild(timeoutLabelText);
-    timeoutSection.appendChild(timeoutLabel);
-
-    const timeoutValue = document.createElement("span");
-    timeoutValue.className = "settings-value";
-    timeoutValue.id = "timeout-value";
-    timeoutValue.textContent = "60 s";
-    timeoutLabel.appendChild(timeoutValue);
-
-    // Create slider container with League of Legends style
-    const timeoutSliderContainer = document.createElement("div");
-    timeoutSliderContainer.className = "lol-settings-slider-component";
-    timeoutSliderContainer.style.display = "flex";
-    timeoutSliderContainer.style.alignItems = "center";
-    timeoutSliderContainer.style.width = "100%";
-    timeoutSliderContainer.style.marginTop = "10px";
-
-    const timeoutSliderWrapper = document.createElement("div");
-    timeoutSliderWrapper.className = "lol-settings-slider";
-    timeoutSliderWrapper.style.width = "400px";
-    timeoutSliderWrapper.style.height = "30px";
-    timeoutSliderWrapper.style.position = "relative";
-
-    const timeoutSlider = document.createElement("input");
-    timeoutSlider.type = "range";
-    timeoutSlider.id = "timeout-slider";
-    // Minimum Auto-Resume Timeout: 20s
-    timeoutSlider.min = "20";
-    timeoutSlider.max = "180";
-    timeoutSlider.value = "60";
-    timeoutSlider.style.width = "100%";
-    timeoutSlider.style.height = "100%";
-    timeoutSlider.style.opacity = "0";
-    timeoutSlider.style.cursor = "pointer";
-    timeoutSlider.style.position = "absolute";
-    timeoutSlider.style.zIndex = "2";
-
-    const timeoutSliderUI = document.createElement("div");
-    timeoutSliderUI.className = "lol-uikit-slider-wrapper horizontal";
-    timeoutSliderUI.style.position = "relative";
-    timeoutSliderUI.style.height = "30px";
-    timeoutSliderUI.style.width = "100%";
-
-    const timeoutSliderBase = document.createElement("div");
-    timeoutSliderBase.className = "lol-uikit-slider-base";
-    timeoutSliderBase.style.height = "30px";
-    timeoutSliderBase.style.width = "100%";
-    timeoutSliderBase.style.position = "absolute";
-
-    const timeoutTrack = document.createElement("div");
-    timeoutTrack.className = "lol-uikit-slider-base-track";
-    timeoutTrack.style.position = "absolute";
-    timeoutTrack.style.top = "14px";
-    timeoutTrack.style.left = "0";
-    timeoutTrack.style.width = "calc(100% - 2.5px)";
-    timeoutTrack.style.height = "2px";
-    timeoutTrack.style.background = "#1e2328";
-
-    const timeoutFill = document.createElement("div");
-    timeoutFill.className = "lol-uikit-slider-fill";
-    timeoutFill.style.width = "0px"; // Initial position for min value
-    timeoutFill.style.height = "2px";
-    timeoutFill.style.background = "linear-gradient(to left, #695625, #463714)";
-    timeoutFill.style.position = "absolute";
-    timeoutFill.style.top = "13px";
-    timeoutFill.style.border = "thin solid #010a13";
-    timeoutFill.style.transition = "width 0.1s ease-out, background 0.2s ease";
-
-    const timeoutButton = document.createElement("div");
-    timeoutButton.className = "lol-uikit-slider-button";
-    timeoutButton.style.left = "0px"; // Initial position
-    timeoutButton.style.width = "30px";
-    timeoutButton.style.height = "30px";
-    timeoutButton.style.background = "url('/fe/lol-uikit/images/slider-btn.png') no-repeat top left";
-    timeoutButton.style.backgroundSize = "100%";
-    timeoutButton.style.position = "absolute";
-    timeoutButton.style.top = "0px";
-    timeoutButton.style.cursor = "pointer";
-    timeoutButton.style.transition = "left 0.1s ease-out, background-position 0.2s ease";
-
-    timeoutSliderBase.appendChild(timeoutTrack);
-    timeoutSliderBase.appendChild(timeoutFill);
-    timeoutSliderBase.appendChild(timeoutButton);
-    timeoutSliderUI.appendChild(timeoutSliderBase);
-    timeoutSliderWrapper.appendChild(timeoutSlider);
-    timeoutSliderWrapper.appendChild(timeoutSliderUI);
-    timeoutSliderContainer.appendChild(timeoutSliderWrapper);
-    timeoutSection.appendChild(timeoutSliderContainer);
-    form.appendChild(timeoutSection);
-
     // Auto-start and hide-empty-categories checkboxes share one row
     const checkboxRow = document.createElement("div");
     checkboxRow.className = "settings-section";
     checkboxRow.style.display = "flex";
     checkboxRow.style.gap = "12px";
 
-    const autostartSection = document.createElement("div");
-    autostartSection.style.flex = "1";
-    autostartSection.style.minWidth = "0";
-
-    const autostartWrapper = document.createElement("div");
-    autostartWrapper.className = "settings-checkbox-wrapper";
-
-    const autostartCheckbox = document.createElement("input");
-    autostartCheckbox.type = "checkbox";
-    autostartCheckbox.className = "settings-checkbox";
-    autostartCheckbox.id = "autostart-checkbox";
-    autostartWrapper.appendChild(autostartCheckbox);
-
-    const autostartText = document.createElement("span");
-    autostartText.textContent = t("Start with Windows");
-    autostartWrapper.appendChild(autostartText);
-    autostartSection.appendChild(autostartWrapper);
-    checkboxRow.appendChild(autostartSection);
-
-    const customWheelSection = document.createElement("div");
-    customWheelSection.style.flex = "1";
-    customWheelSection.style.minWidth = "0";
-
-    const hideEmptyCategoriesWrapper = document.createElement("div");
-    hideEmptyCategoriesWrapper.className = "settings-checkbox-wrapper";
-
-    const hideEmptyCategoriesCheckbox = document.createElement("input");
-    hideEmptyCategoriesCheckbox.type = "checkbox";
-    hideEmptyCategoriesCheckbox.className = "settings-checkbox";
-    hideEmptyCategoriesCheckbox.id = "hide-empty-categories-checkbox";
-    hideEmptyCategoriesWrapper.appendChild(hideEmptyCategoriesCheckbox);
-
-    const hideEmptyCategoriesText = document.createElement("span");
-    hideEmptyCategoriesText.textContent = t("Hide empty categories");
-    hideEmptyCategoriesWrapper.title = t("Hide empty categories in the custom mods wheel");
-    hideEmptyCategoriesWrapper.appendChild(hideEmptyCategoriesText);
-    customWheelSection.appendChild(hideEmptyCategoriesWrapper);
-    checkboxRow.appendChild(customWheelSection);
+    function appendSettingsCheckbox(id, label, title) {
+      const section = document.createElement("div");
+      section.style.flex = "1";
+      section.style.minWidth = "0";
+      const wrapper = document.createElement("div");
+      wrapper.className = "settings-checkbox-wrapper";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "settings-checkbox";
+      checkbox.id = id;
+      const text = document.createElement("span");
+      text.textContent = label;
+      if (title !== undefined) wrapper.title = title;
+      wrapper.append(checkbox, text);
+      section.appendChild(wrapper);
+      checkboxRow.appendChild(section);
+    }
+    appendSettingsCheckbox("autostart-checkbox", t("Start with Windows"));
+    appendSettingsCheckbox("hide-empty-categories-checkbox", t("Hide empty categories"),
+      t("Hide empty categories in the custom mods wheel"));
     form.appendChild(checkboxRow);
 
     // Game path section
@@ -2954,6 +3210,14 @@
     }, true);
     manageDropdown.appendChild(managePlaceholderOption);
 
+    // Offered first, and only while a mod needs a refresh (applyModsRefresh)
+    const manageRefreshOption = document.createElement("lol-uikit-dropdown-option");
+    manageRefreshOption.setAttribute("slot", "lol-uikit-dropdown-option");
+    manageRefreshOption.setAttribute("value", "refresh");
+    manageRefreshOption.className = "framed-dropdown-type rose-refresh-option";
+    manageRefreshOption.textContent = t("Mods to refresh ({count})", { count: 0 });
+    manageDropdown.appendChild(manageRefreshOption);
+
     const manageCategories = [
       { id: "skins", name: "Skins" },
       { id: "maps", name: "Maps" },
@@ -3057,8 +3321,14 @@
     );
 
     manageDropdownContainer.appendChild(manageDropdown);
+    // How many mods need a refresh, on the corner of the control
+    manageDropdownContainer.style.position = "relative";
+    const manageRefreshBadge = document.createElement("div");
+    manageRefreshBadge.id = "rose-manage-refresh-badge";
+    manageDropdownContainer.appendChild(manageRefreshBadge);
     customModsRow.appendChild(manageDropdownContainer);
     applyManageCategories(manageDropdown);
+    setTimeout(() => { applyModsRefresh(); requestModsRefreshState(); }, 0);
 
     let manageRetryCount = 0;
     const injectManageShadowStyles = () => {
@@ -3114,77 +3384,39 @@
     });
     manageActiveObserver.observe(manageDropdown, { attributes: true, attributeFilter: ['class'] });
 
-    // Open logs folder button
-    const logsButton = document.createElement("lol-uikit-flat-button-secondary");
-    logsButton.id = "logs-folder-button";
-    logsButton.textContent = t("Open Logs Folder");
-    logsButton.style.marginTop = "8px";
-    logsButton.style.width = "100%";
-    logsButton.addEventListener("click", () => {
-      openLogsFolder();
-    });
-    form.appendChild(logsButton);
-
-    // Troubleshooting button (opens a small dialog with compact errors)
-    const troubleshootButton = document.createElement("lol-uikit-flat-button-secondary");
-    troubleshootButton.id = "troubleshoot-button";
-    troubleshootButton.textContent = t("Troubleshooting");
-    troubleshootButton.style.marginTop = "8px";
-    troubleshootButton.style.width = "100%";
-    troubleshootButton.addEventListener("click", () => {
-      openDiagnosticsDialog();
-    });
-    form.appendChild(troubleshootButton);
-
-
-    // Open Pengu Loader UI button
-    const penguUIButton = document.createElement("lol-uikit-flat-button-secondary");
-    penguUIButton.id = "pengu-ui-button";
-    penguUIButton.textContent = t("Open Pengu Loader UI");
-    penguUIButton.style.marginTop = "8px";
-    penguUIButton.style.width = "100%";
-    penguUIButton.addEventListener("click", () => {
-      openPenguLoaderUI();
-    });
-    form.appendChild(penguUIButton);
-
-    // Save button (moved to last position)
-    const saveButton = document.createElement("lol-uikit-flat-button-secondary");
-    saveButton.id = "save-button";
-    saveButton.textContent = t("Save");
-    saveButton.style.marginTop = "8px";
-    // At least its usual size, wider when the text is longer (other languages)
-    saveButton.style.minWidth = "21%";
-    saveButton.style.maxWidth = "100%";
-    saveButton.addEventListener("click", () => {
-      saveSettings();
-    });
-    form.appendChild(saveButton);
+    function appendActionButton(id, label, onClick, compact = false) {
+      const button = document.createElement("lol-uikit-flat-button-secondary");
+      button.id = id;
+      button.textContent = label;
+      button.style.marginTop = "8px";
+      if (compact) {
+        // Keep the save button compact, but let long translations fit.
+        button.style.minWidth = "21%";
+        button.style.maxWidth = "100%";
+      } else {
+        button.style.width = "100%";
+      }
+      button.addEventListener("click", () => { onClick(); });
+      form.appendChild(button);
+    }
+    appendActionButton("logs-folder-button", t("Open Logs Folder"), openLogsFolder);
+    appendActionButton("troubleshoot-button", t("Troubleshooting"), openDiagnosticsDialog);
+    appendActionButton("patch-notes-button", t("Patch notes"), openReleaseNotes);
+    appendActionButton("pengu-ui-button", t("Open Pengu Loader UI"), openPenguLoaderUI);
+    appendActionButton("save-button", t("Save"), saveSettings, true);
 
     // Links section
     const linksSection = document.createElement("div");
     linksSection.className = "settings-links";
 
-    const discordLink = document.createElement("a");
-    discordLink.className = "settings-link";
-    discordLink.href = DISCORD_INVITE_URL;
-    discordLink.target = "_blank";
-    discordLink.textContent = "Discord";
-    linksSection.appendChild(discordLink);
-
-    const kofiLink = document.createElement("a");
-    kofiLink.className = "settings-link";
-    kofiLink.href = KOFI_URL;
-    kofiLink.target = "_blank";
-    kofiLink.textContent = "Ko-Fi";
-    linksSection.appendChild(kofiLink);
-
-    const githubLink = document.createElement("a");
-    githubLink.className = "settings-link";
-    githubLink.href = GITHUB_URL;
-    githubLink.target = "_blank";
-    githubLink.textContent = "GitHub";
-    linksSection.appendChild(githubLink);
+    for (const [label, href] of SETTINGS_LINKS) {
+      const link = document.createElement("a");
+      link.className = "settings-link";
+      link.href = href;
+      link.target = "_blank";
+      link.textContent = label;
+      linksSection.appendChild(link);
+    }
 
     form.appendChild(linksSection);
 
@@ -3198,21 +3430,6 @@
         return parseFloat(value) / 100;
       }, (value) => {
         return `${value.toFixed(2)} s`;
-      });
-
-      // Use the slider element's min/max so UI stays correct when limits change
-      setupSliderInteractions(
-        "timeout",
-        timeoutSlider,
-        timeoutButton,
-        timeoutFill,
-        timeoutValue,
-        parseInt(timeoutSlider.min || "20", 10),
-        parseInt(timeoutSlider.max || "180", 10),
-        (value) => {
-          return parseInt(value);
-      }, (value) => {
-        return `${value} s`;
       });
     }, 100);
 
@@ -3396,10 +3613,6 @@
     const thresholdValue = document.getElementById("threshold-value");
     const thresholdButton = thresholdSlider?.closest('.lol-settings-slider')?.querySelector('.lol-uikit-slider-button');
     const thresholdFill = thresholdSlider?.closest('.lol-settings-slider')?.querySelector('.lol-uikit-slider-fill');
-    const timeoutSlider = document.getElementById("timeout-slider");
-    const timeoutValue = document.getElementById("timeout-value");
-    const timeoutButton = timeoutSlider?.closest('.lol-settings-slider')?.querySelector('.lol-uikit-slider-button');
-    const timeoutFill = timeoutSlider?.closest('.lol-settings-slider')?.querySelector('.lol-uikit-slider-fill');
     const autostartCheckbox = document.getElementById("autostart-checkbox");
     const hideEmptyCategoriesCheckbox = document.getElementById("hide-empty-categories-checkbox");
     const pathInput = document.getElementById("game-path-input");
@@ -3413,20 +3626,15 @@
       const percentage = ((sliderValue - min) / (max - min)) * 100;
       const maxPosition = 400 - 30; // 370px max
       const buttonPosition = (percentage / 100) * maxPosition;
+      // A value Rose sends is shown at once: only a drag animates the knob
+      const transitions = [thresholdButton.style.transition, thresholdFill.style.transition];
+      thresholdButton.style.transition = "none";
+      thresholdFill.style.transition = "none";
       thresholdButton.style.left = `${buttonPosition}px`;
       thresholdFill.style.width = `${buttonPosition}px`;
-    }
-
-    if (timeoutSlider && timeoutValue && timeoutButton && timeoutFill) {
-      timeoutSlider.value = currentSettings.monitorAutoResumeTimeout;
-      timeoutValue.textContent = `${currentSettings.monitorAutoResumeTimeout} s`;
-      const min = parseInt(timeoutSlider.min || "20", 10);
-      const max = parseInt(timeoutSlider.max || "180", 10);
-      const percentage = ((currentSettings.monitorAutoResumeTimeout - min) / (max - min)) * 100;
-      const maxPosition = 400 - 30; // 370px max
-      const buttonPosition = (percentage / 100) * maxPosition;
-      timeoutButton.style.left = `${buttonPosition}px`;
-      timeoutFill.style.width = `${buttonPosition}px`;
+      void thresholdButton.offsetWidth; // the position applies before the transitions come back
+      thresholdButton.style.transition = transitions[0];
+      thresholdFill.style.transition = transitions[1];
     }
 
     if (autostartCheckbox) {
@@ -3508,7 +3716,6 @@
 
   function saveSettings() {
     const thresholdSlider = document.getElementById("threshold-slider");
-    const timeoutSlider = document.getElementById("timeout-slider");
     const autostartCheckbox = document.getElementById("autostart-checkbox");
     const hideEmptyCategoriesCheckbox = document.getElementById("hide-empty-categories-checkbox");
     const pathInput = document.getElementById("game-path-input");
@@ -3516,24 +3723,18 @@
     const threshold = thresholdSlider
       ? parseFloat(thresholdSlider.value) / 100
       : THRESHOLD_DEFAULT_S;
-    const monitorAutoResumeTimeout = timeoutSlider
-      ? parseInt(timeoutSlider.value)
-      : 60;
     const autostart = autostartCheckbox ? autostartCheckbox.checked : false;
     const hideEmptyCategories = hideEmptyCategoriesCheckbox ? hideEmptyCategoriesCheckbox.checked : false;
     const gamePath = pathInput ? pathInput.value.trim() : "";
 
     const clampedThreshold = Math.max(THRESHOLD_MIN_S, Math.min(THRESHOLD_MAX_S, threshold));
-    // Clamp timeout between 20 and 180
-    const clampedTimeout = Math.max(20, Math.min(180, monitorAutoResumeTimeout));
 
     // Track what we're trying to save; we only clear warnings after the save succeeds.
-    _pendingSave = { threshold: clampedThreshold, monitorAutoResumeTimeout: clampedTimeout };
+    _pendingSave = { threshold: clampedThreshold };
 
     if (bridge) bridge.send({
       type: "settings-save",
       threshold: clampedThreshold,
-      monitorAutoResumeTimeout: clampedTimeout,
       autostart: autostart,
       hideEmptyCategories: hideEmptyCategories,
       gamePath: gamePath,
@@ -3541,7 +3742,6 @@
 
     log("info", "Settings save requested", {
       threshold: clampedThreshold,
-      monitorAutoResumeTimeout: clampedTimeout,
       autostart,
       hideEmptyCategories,
       gamePath,
@@ -3674,6 +3874,9 @@
     if (category === "skins") {
       // Open champion selection for skins
       openChampionSelection();
+    } else if (category === "maps") {
+      // A map mod is for one map: picked first, as a skin's champion and skin are
+      openMapSelection();
     } else {
       // Let the backend open the native mod-file picker for other categories.
       if (bridge) bridge.send({
@@ -3682,6 +3885,61 @@
       });
       log("info", `Category selected: ${category}`);
     }
+  }
+
+  // ==================== Add a map mod: the map it is for ====================
+
+  function openMapSelection() {
+    createModsListDialog("map-selection-dialog", t("Select a map"), openAddCustomModsDialog, null);
+    if (bridge) bridge.send({ type: "request-game-maps" });
+  }
+
+  // The game's maps, by the names the client gives them: one is picked, then the mod's file
+  function handleGameMapsResponse(payload) {
+    const listContainer = document.getElementById("map-selection-dialog-list");
+    if (!listContainer) return;
+    const maps = Array.isArray(payload.maps) ? payload.maps : [];
+    listContainer.innerHTML = "";
+    const grid = document.createElement("div");
+    grid.className = "rose-map-grid";
+    listContainer.appendChild(grid);
+    maps.forEach((map) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.className = "rose-map-card";
+
+      // The client's emblem of the map's game mode, and the lit one on hover
+      const emblem = document.createElement("div");
+      emblem.className = "rose-map-emblem";
+      [["is-default", map.icon], ["is-hover", map.iconHover]].forEach(([kind, src]) => {
+        if (!src) return;
+        const img = document.createElement("img");
+        img.className = kind + (kind === "is-default" && map.iconHover ? " has-hover" : "");
+        img.src = src;
+        img.alt = "";
+        img.onerror = function () { this.remove(); };
+        emblem.appendChild(img);
+      });
+      option.appendChild(emblem);
+
+      const name = document.createElement("div");
+      name.className = "rose-map-name";
+      name.textContent = map.name || `Map ${map.id}`;
+      option.appendChild(name);
+
+      option.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const dialog = document.getElementById("map-selection-dialog");
+        if (dialog) dialog.remove();
+        if (bridge) bridge.send({
+          type: "add-custom-mods-category-selected",
+          category: "maps",
+          mapId: map.id,
+        });
+        log("info", `Map selected for a map mod: ${map.id}`);
+      });
+      grid.appendChild(option);
+    });
   }
 
   function openChampionSelection(mode) {
@@ -4079,6 +4337,428 @@
     { id: "others", name: "Others" },
   ];
 
+  // -- Mods to refresh: those prepared for another game version (a game or
+  // Rose update since). Nothing is prepared at startup: Manage custom mods
+  // warns of them (a badge, and "Mods to refresh" first in its menu), they
+  // cannot be selected, and are refreshed when the user asks, outside champ select
+
+  function requestModsRefreshState() {
+    // Asked whether the settings are open or not: the Rose icon shows it
+    if (bridge) bridge.send({ type: "request-mods-refresh-state" });
+  }
+
+  function staleModIds() {
+    return new Set((modsRefreshState.mods || []).map((mod) => String(mod.id)));
+  }
+
+  function refreshMods(ids) {
+    if (!bridge || modsRefreshState.running || !modsRefreshState.allowed) return;
+    const all = !ids;
+    modsRefreshing = new Set(all ? staleModIds() : ids.map(String));
+    modsRefreshState = { ...modsRefreshState, running: true };
+    modsRefreshOverlayHidden = false;
+    showModsRefreshLoading({ done: 0, total: modsRefreshing.size, name: "", stopping: false });
+    applyModsRefresh();
+    bridge.send(all ? { type: "refresh-mods", all: true } : { type: "refresh-mods", ids });
+  }
+
+  // The loading shown while mods are refreshed, like the one of a mod being
+  // added: the mod it is on, how many are done, and Stop when there are
+  // several (the one being refreshed is finished first: Rose says when)
+  let modsRefreshTimer = null;
+
+  function showModsRefreshLoading(progress) {
+    if (modsRefreshOverlayHidden) return;
+    let overlay = document.getElementById("rose-mods-refresh-loading");
+    if (overlay && overlay.classList.contains("is-done")) {
+      hideModsRefreshLoading();
+      overlay = null;
+    }
+    if (!overlay) {
+      overlay = document.createElement("div");
+      overlay.id = "rose-mods-refresh-loading";
+      const card = document.createElement("div");
+      card.className = "rose-mod-import-card";
+      card.setAttribute("role", "status");
+      const spinner = document.createElement("div");
+      spinner.className = "rose-mod-import-spinner";
+      const title = document.createElement("div");
+      title.className = "rose-mod-import-title";
+      const name = document.createElement("div");
+      name.className = "rose-mod-import-file";
+      const count = document.createElement("div");
+      count.className = "rose-mods-refresh-count";
+      const bar = document.createElement("div");
+      bar.className = "rose-mods-refresh-bar";
+      bar.appendChild(document.createElement("div"));
+      const stop = document.createElement("button");
+      stop.type = "button";
+      stop.className = "rose-mod-import-close rose-mods-refresh-stop";
+      stop.textContent = t("Stop");
+      stop.addEventListener("click", () => {
+        stop.disabled = true;
+        overlay.dataset.stopping = "1";
+        if (bridge) bridge.send({ type: "stop-mods-refresh" });
+        showModsRefreshLoading({ ...JSON.parse(overlay.dataset.progress || "{}"), stopping: true });
+      });
+      card.append(spinner, title, name, count, bar, stop);
+      overlay.appendChild(card);
+      document.body.appendChild(overlay);
+    }
+    const total = Math.max(1, Number(progress?.total) || 1);
+    const done = Math.min(total, Math.max(0, Number(progress?.done) || 0));
+    const modName = String(progress?.name || "");
+    const stopping = Boolean(progress?.stopping) || overlay.dataset.stopping === "1";
+    overlay.dataset.progress = JSON.stringify({ done, total, name: modName });
+    const several = total > 1;
+    overlay.querySelector(".rose-mod-import-title").textContent = stopping
+      ? (modName ? t("Finishing {name}, then stopping...", { name: modName }) : t("Stopping..."))
+      : several ? t("Refreshing mods...") : t("Refreshing...");
+    const name = overlay.querySelector(".rose-mod-import-file");
+    name.textContent = stopping ? "" : modName;
+    name.title = modName;
+    name.style.display = name.textContent ? "" : "none";
+    const count = overlay.querySelector(".rose-mods-refresh-count");
+    count.textContent = t("{done} of {total} done", { done, total });
+    count.style.display = several ? "" : "none";
+    const bar = overlay.querySelector(".rose-mods-refresh-bar");
+    bar.style.display = several ? "" : "none";
+    bar.firstChild.style.width = `${Math.round((100 * done) / total)}%`;
+    const stop = overlay.querySelector(".rose-mods-refresh-stop");
+    stop.style.display = several ? "" : "none";
+    stop.disabled = stopping;
+  }
+
+  function showModsRefreshDone(payload) {
+    const overlay = document.getElementById("rose-mods-refresh-loading");
+    if (!overlay || overlay.classList.contains("is-done")) return;
+    const failed = Array.isArray(payload?.failed) ? payload.failed : [];
+    const refreshed = Number(payload?.refreshed) || 0;
+    const total = Number(payload?.total) || refreshed + failed.length;
+    const left = Math.max(0, total - refreshed - failed.length);
+    overlay.classList.add("is-done");
+    if (failed.length || payload?.error) overlay.classList.add("has-errors");
+    const nothing = !refreshed && (failed.length || payload?.error);
+    overlay.querySelector(".rose-mod-import-spinner").outerHTML = nothing
+      ? '<span class="rose-mod-import-error" aria-hidden="true">!</span>'
+      : '<svg class="rose-mod-import-check" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"></circle><path d="M15 27l7 7 15-15"></path></svg>';
+    overlay.querySelector(".rose-mod-import-title").textContent = nothing
+      ? t("Refresh failed")
+      : payload?.stopped
+        ? t("Stopped: {done} of {total} mods refreshed", { done: refreshed, total })
+        : refreshed === 1 ? t("1 mod refreshed") : t("{count} mods refreshed", { count: refreshed });
+    overlay.querySelectorAll(".rose-mod-import-file, .rose-mods-refresh-count, .rose-mods-refresh-bar, .rose-mods-refresh-stop")
+      .forEach((element) => element.remove());
+
+    const card = overlay.querySelector(".rose-mod-import-card");
+    const lines = failed.map((name) => ({ className: "is-error", text: t("Could not refresh {name}", { name }) }));
+    if (payload?.error) lines.push({ className: "is-error", text: t(payload.error) });
+    if (payload?.stoppedBy === "phase" && left) {
+      lines.push({ className: "is-note", text: t("Stopped for champion select: {count} left to refresh", { count: left }) });
+    }
+    if (lines.length) {
+      overlay.classList.add("has-notes");
+      const list = document.createElement("div");
+      list.className = "rose-mod-import-messages" + (lines.length === 1 ? " is-single" : "");
+      list.setAttribute("role", overlay.classList.contains("has-errors") ? "alert" : "status");
+      lines.forEach((line) => {
+        const row = document.createElement("div");
+        row.className = line.className;
+        row.textContent = line.text;
+        list.appendChild(row);
+      });
+      card.appendChild(list);
+    }
+    if (overlay.classList.contains("has-errors")) {
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "rose-mod-import-close";
+      close.textContent = t("Close");
+      close.addEventListener("click", hideModsRefreshLoading);
+      card.appendChild(close);
+      close.focus();
+      return;
+    }
+    // Done: a click anywhere closes it now, rather than going to the client behind
+    overlay.addEventListener("click", hideModsRefreshLoading);
+    modsRefreshTimer = setTimeout(hideModsRefreshLoading, lines.length ? MOD_IMPORT_NOTES_MS : MOD_IMPORT_DONE_MS);
+  }
+
+  function hideModsRefreshLoading() {
+    clearTimeout(modsRefreshTimer);
+    modsRefreshTimer = null;
+    const overlay = document.getElementById("rose-mods-refresh-loading");
+    if (overlay) overlay.remove();
+  }
+
+  // A match was found (or a champion select began): the loading must not
+  // cover the client. The refresh goes on behind, and stops by itself in
+  // champion select; the list of mods to refresh still shows it
+  function handleModsRefreshPhase(payload) {
+    const phase = String(payload?.phase || "");
+    if (["ReadyCheck", "ChampSelect", "GameStart", "InProgress", "Reconnect"].includes(phase)) {
+      const overlay = document.getElementById("rose-mods-refresh-loading");
+      if (overlay && !overlay.classList.contains("is-done")) {
+        modsRefreshOverlayHidden = true;
+        hideModsRefreshLoading();
+      }
+    }
+    requestModsRefreshState();
+  }
+
+  // The badge on Manage custom mods, its "Mods to refresh" entry, the rows of
+  // the open manage lists and the refresh list, all from the same state
+  function applyModsRefresh() {
+    const count = (modsRefreshState.mods || []).length;
+    const dropdown = document.getElementById("manage-custom-mods-dropdown");
+    if (dropdown) {
+      dropdown.classList.toggle("rose-has-refresh", count > 0);
+      const option = dropdown.querySelector(".rose-refresh-option");
+      if (option) option.textContent = t("Mods to refresh ({count})", { count });
+    }
+    const badge = document.getElementById("rose-manage-refresh-badge");
+    if (badge) {
+      badge.textContent = String(count);
+      badge.style.display = count > 0 ? "block" : "none";
+      badge.title = count === 1
+        ? t("1 mod needs a refresh for this game version")
+        : t("{count} mods need a refresh for this game version", { count });
+    }
+    applyErrorBadges();  // the count on the Rose icon
+    syncRefreshMarkers();
+    renderModsRefreshList();
+  }
+
+  // A manage row of a mod that needs a refresh: its tag and its Refresh button
+  function addRefreshMarkers(row, nameWrapper, actions, mod) {
+    const id = String(mod.relativePath || mod.id || "");
+    if (!mod.needsRefresh || !id) return;
+    row.dataset.refreshId = id;
+    row.classList.add("needs-refresh");
+    const tag = document.createElement("div");
+    tag.className = "mod-refresh-tag";
+    tag.textContent = t("Needs refresh");
+    nameWrapper.appendChild(tag);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "mod-refresh-button";
+    button.textContent = t("Refresh");
+    button.addEventListener("click", (e) => {
+      e.stopPropagation();
+      refreshMods([id]);
+    });
+    actions.prepend(button);
+  }
+
+  function syncRefreshMarkers() {
+    const stale = staleModIds();
+    const blocked = modsRefreshState.running || !modsRefreshState.allowed;
+    document.querySelectorAll(".mod-manage-row[data-refresh-id]").forEach((row) => {
+      const id = row.dataset.refreshId;
+      const button = row.querySelector(".mod-refresh-button");
+      if (!stale.has(id) && !modsRefreshing.has(id)) {
+        // Refreshed: it is a mod like the others again
+        row.classList.remove("needs-refresh");
+        row.querySelector(".mod-refresh-tag")?.remove();
+        button?.remove();
+        delete row.dataset.refreshId;
+        return;
+      }
+      if (button) {
+        button.disabled = blocked;
+        button.textContent = modsRefreshing.has(id) && modsRefreshState.running ? t("Refreshing...") : t("Refresh");
+        button.title = modsRefreshState.allowed ? "" : t("Mods are refreshed outside champion select and games");
+      }
+    });
+  }
+
+  function openModsRefreshList() {
+    createModsListDialog("mods-refresh-dialog", t("Mods to refresh"), null, null);
+    renderModsRefreshList();
+    requestModsRefreshState();
+  }
+
+  function renderModsRefreshList() {
+    const listContainer = document.getElementById("mods-refresh-dialog-list");
+    if (!listContainer) return;
+    const mods = modsRefreshState.mods || [];
+    const blocked = modsRefreshState.running || !modsRefreshState.allowed;
+    listContainer.innerHTML = "";
+
+    const banner = document.createElement("div");
+    banner.className = "mods-refresh-banner";
+    const text = document.createElement("div");
+    text.className = "mods-refresh-banner-text";
+    text.textContent = modsRefreshState.running && modsRefreshProgress
+      ? modsRefreshProgress
+      : !mods.length
+        ? t("Every mod is ready for this game version")
+        : mods.length === 1
+          ? t("1 mod needs a refresh for this game version")
+          : t("{count} mods need a refresh for this game version", { count: mods.length });
+    banner.appendChild(text);
+    if (mods.length) {
+      const all = document.createElement("button");
+      all.type = "button";
+      all.className = "mod-refresh-button";
+      all.textContent = t("Refresh all");
+      all.disabled = blocked;
+      all.addEventListener("click", () => refreshMods(null));
+      banner.appendChild(all);
+    }
+    listContainer.appendChild(banner);
+    if (!modsRefreshState.allowed && mods.length) {
+      const note = document.createElement("div");
+      note.className = "mods-refresh-note";
+      note.textContent = t("Mods are refreshed outside champion select and games");
+      listContainer.appendChild(note);
+    }
+
+    mods.forEach((mod) => {
+      const row = document.createElement("div");
+      row.className = "mod-manage-row needs-refresh";
+      const info = document.createElement("div");
+      info.className = "mod-manage-info";
+      const name = document.createElement("div");
+      name.className = "mod-manage-name";
+      name.textContent = mod.name;
+      info.appendChild(name);
+      const category = MANAGE_MOD_CATEGORIES.find((c) => c.id === mod.category);
+      const kind = document.createElement("div");
+      kind.className = "mod-manage-kind";
+      kind.textContent = t(category ? category.name : mod.category === "skins" ? "Skins" : "Others");
+      info.appendChild(kind);
+      row.appendChild(info);
+      const actions = document.createElement("div");
+      actions.className = "mod-manage-actions";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "mod-refresh-button";
+      const doing = modsRefreshState.running && modsRefreshing.has(String(mod.id));
+      button.textContent = doing ? t("Refreshing...") : t("Refresh");
+      button.disabled = blocked;
+      button.addEventListener("click", () => refreshMods([mod.id]));
+      actions.appendChild(button);
+      row.appendChild(actions);
+      listContainer.appendChild(row);
+    });
+  }
+
+  function handleModsRefreshState(payload) {
+    modsRefreshState = {
+      mods: Array.isArray(payload?.mods) ? payload.mods : [],
+      running: Boolean(payload?.running),
+      allowed: payload?.allowed !== false,
+    };
+    if (!modsRefreshState.running) {
+      modsRefreshProgress = "";
+      modsRefreshing = new Set();
+      modsRefreshOverlayHidden = false;
+      // No refresh runs: a loading still turning lost its answer (Rose restarted)
+      const overlay = document.getElementById("rose-mods-refresh-loading");
+      if (overlay && !overlay.classList.contains("is-done")) hideModsRefreshLoading();
+    } else if (payload?.progress) {
+      showModsRefreshLoading(payload.progress);  // a refresh already running when the client loaded
+    }
+    applyModsRefresh();
+  }
+
+  function handleModsRefreshProgress(payload) {
+    modsRefreshState = { ...modsRefreshState, running: true };
+    modsRefreshProgress = t("Refreshing {name} ({done}/{total})...", {
+      name: payload?.name || "", done: (payload?.done || 0) + 1, total: payload?.total || 1,
+    });
+    showModsRefreshLoading(payload);
+    applyModsRefresh();
+  }
+
+  function handleModsRefreshResult(payload) {
+    modsRefreshProgress = "";
+    modsRefreshState = { ...modsRefreshState, running: false };
+    modsRefreshOverlayHidden = false;
+    showModsRefreshDone(payload);
+    requestModsRefreshState();
+  }
+
+  // -- Patch notes: the notes of this version's GitHub release, or of the
+  // latest one while this version has none, which Rose reads (and keeps for
+  // a day). Shown as text: nothing of them is run as HTML
+
+  function openReleaseNotes() {
+    const { listContainer } = createModsListDialog("rose-release-notes-dialog", t("Patch notes"), null, null);
+    listContainer.innerHTML = `<div class="rose-manage-empty">${escapeHtml(t("Loading patch notes..."))}</div>`;
+    if (bridge) bridge.send({ type: "request-release-notes" });
+  }
+
+  // A line of the notes without its Markdown marks
+  function plainNotesText(text) {
+    return String(text)
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/(\*\*|__|`)/g, "")
+      .trim();
+  }
+
+  function renderReleaseNotes(payload) {
+    const listContainer = document.getElementById("rose-release-notes-dialog-list");
+    if (!listContainer) return;
+    listContainer.innerHTML = "";
+    const body = String(payload?.body || "").replace(/\r/g, "").trim();
+    if (!body) {
+      const empty = document.createElement("div");
+      empty.className = "rose-manage-empty";
+      empty.textContent = t("Could not load the patch notes");
+      listContainer.appendChild(empty);
+      return;
+    }
+
+    const head = document.createElement("div");
+    head.className = "rose-notes-head";
+    head.textContent = `Rose v${String(payload.version || "").replace(/^v/i, "")}`;
+    listContainer.appendChild(head);
+    const published = payload.publishedAt ? new Date(payload.publishedAt) : null;
+    if (published && !Number.isNaN(published.getTime())) {
+      const date = document.createElement("div");
+      date.className = "rose-notes-date";
+      date.textContent = published.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+      listContainer.appendChild(date);
+    }
+
+    const text = document.createElement("div");
+    text.className = "rose-notes-body";
+    // (a first line that only repeats the title above is left out)
+    const lines = body.split("\n").filter((line, index) => index > 0 || !/^\s*#*\s*Rose\s+v?[\d.]+\s*$/i.test(line));
+    const isBullet = (line) => /^\s*[-*\u2022]\s+/.test(line || "");
+    // Only nonempty title candidates look ahead, so each gap is scanned at most once.
+    const nextIsBullet = (index) => {
+      while (index < lines.length && !lines[index].trim()) index++;
+      return isBullet(lines[index]);
+    };
+    lines.forEach((line, index) => {
+      const row = document.createElement("div");
+      const heading = /^\s*#{1,6}\s+(.*)$/.exec(line);
+      const trimmed = line.trim();
+      if (!trimmed) {
+        if (!text.firstChild) return;  // no gap above the first line
+        row.className = "rose-notes-gap";
+      } else if (heading) {
+        row.className = "rose-notes-heading";
+        row.textContent = plainNotesText(heading[1]);
+      } else if (isBullet(line)) {
+        row.className = "rose-notes-bullet";
+        row.style.marginLeft = `${Math.min(3, Math.floor(/^\s*/.exec(line)[0].length / 2)) * 12}px`;
+        row.textContent = plainNotesText(line.replace(/^\s*[-*\u2022]\s+/, ""));
+      } else if (trimmed.length <= 60 && !/[.!?]$/.test(trimmed) && nextIsBullet(index + 1)) {
+        // A short line above a list is its title ("Highlights", "Fixes")
+        row.className = "rose-notes-heading";
+        row.textContent = plainNotesText(line.replace(/:$/, ""));
+      } else {
+        row.textContent = plainNotesText(line);
+      }
+      text.appendChild(row);
+    });
+    listContainer.appendChild(text);
+  }
+
   // Manage Mods only offers the categories Rose says have a mod added (null until it answers)
   let categoriesWithMods = null;
 
@@ -4086,6 +4766,7 @@
     if (bridge && document.getElementById("manage-custom-mods-dropdown")) {
       bridge.send({ type: "request-manage-categories" });
     }
+    requestModsRefreshState();  // a mod added, deleted or renamed changes it too
   }
 
   function handleManageCategoriesResponse(payload) {
@@ -4096,7 +4777,7 @@
   function applyManageCategories(dropdown = document.getElementById("manage-custom-mods-dropdown")) {
     if (!dropdown) return;
     const categories = categoriesWithMods || [];
-    dropdown.querySelectorAll('lol-uikit-dropdown-option:not([value=""])').forEach((option) => {
+    dropdown.querySelectorAll('lol-uikit-dropdown-option:not([value=""]):not([value="refresh"])').forEach((option) => {
       option.classList.toggle("rose-empty-category", !categories.includes(option.getAttribute("value")));
     });
     // Before Rose answers nothing is offered, but "no mods" isn't claimed yet either
@@ -4104,7 +4785,9 @@
   }
 
   function handleManageCategorySelection(category) {
-    if (category === "skins") {
+    if (category === "refresh") {
+      openModsRefreshList();
+    } else if (category === "skins") {
       openChampionSelection("manage");
     } else {
       openCategoryModsList(category);
@@ -4144,7 +4827,7 @@
     flyoutFrame.addEventListener("click", (e) => e.stopPropagation());
 
     const flyoutContent = document.createElement("div");
-    flyoutContent.className = "lc-flyout-content";
+    flyoutContent.className = "lc-flyout-content rose-manage-dialog";
     flyoutContent.style.cssText = "display:flex;flex-direction:column;box-sizing:border-box;background:#010a13;border:1px solid #c8aa6e;padding:20px;width:100%;box-shadow:0 4px 12px rgba(0,0,0,0.5);color:#cdbe91;font-family:'Beaufort for LOL',serif;";
 
     const header = document.createElement("div");
@@ -4169,11 +4852,8 @@
 
     const listContainer = document.createElement("div");
     listContainer.id = `${id}-list`;
-    listContainer.style.overflowY = "auto";
-    listContainer.style.overflowX = "hidden";
-    listContainer.style.maxHeight = "60vh";
-    listContainer.style.marginTop = "12px";
-    listContainer.innerHTML = `<div style="color: #cdbe91; text-align: center; padding: 20px; font-family: 'Beaufort for LOL', serif;">${escapeHtml(t("Loading mods..."))}</div>`;
+    listContainer.className = "rose-manage-list";
+    listContainer.innerHTML = `<div class="rose-manage-empty">${escapeHtml(t("Loading mods..."))}</div>`;
     flyoutContent.appendChild(listContainer);
 
     flyoutFrame.appendChild(flyoutContent);
@@ -4184,18 +4864,9 @@
   function renderModRow(listContainer, mod, onDelete, onRename, onImage, onSelect) {
     const row = document.createElement("div");
     row.className = "mod-manage-row";
-    row.style.display = "flex";
-    row.style.alignItems = "center";
-    row.style.justifyContent = "space-between";
-    row.style.gap = "10px";
-    row.style.padding = "10px";
-    row.style.borderBottom = "1px solid rgba(205, 190, 145, 0.2)";
 
     const infoWrapper = document.createElement("div");
-    infoWrapper.style.display = "flex";
-    infoWrapper.style.alignItems = "center";
-    infoWrapper.style.gap = "10px";
-    infoWrapper.style.minWidth = "0";
+    infoWrapper.className = "mod-manage-info";
 
     if (onSelect) {
       const selection = document.createElement("input");
@@ -4203,7 +4874,7 @@
       selection.checked = Boolean(mod.selected);
       selection.setAttribute("aria-label", t("Select mod {name}", { name: mod.displayName || mod.name }));
       selection.dataset.modSelection = "true";
-      selection.style.flex = "0 0 auto";
+      selection.className = "mod-manage-check";
       selection.addEventListener("change", () => onSelect(selection.checked));
       infoWrapper.appendChild(selection);
     }
@@ -4212,41 +4883,34 @@
       const thumb = document.createElement("img");
       thumb.src = mod.thumbnailUrl;
       thumb.alt = mod.name;
-      thumb.style.width = "44px";
-      thumb.style.height = "44px";
-      thumb.style.flex = "0 0 44px";
-      thumb.style.objectFit = "cover";
-      thumb.style.borderRadius = "50%";
-      thumb.style.border = "2px solid #5b5a56";
+      thumb.className = "mod-manage-thumb";
       thumb.onerror = function () { this.style.display = "none"; };
       infoWrapper.appendChild(thumb);
     }
 
+    // The name, and under it what the user must know of the mod
     const displayLabel = mod.displayName || mod.name;
+    const nameWrapper = document.createElement("div");
+    nameWrapper.className = "mod-manage-text";
     const nameEl = document.createElement("div");
+    nameEl.className = "mod-manage-name";
     nameEl.textContent = displayLabel;
-    nameEl.style.color = "#cdbe91";
-    nameEl.style.fontFamily = '"Beaufort for LOL", serif';
-    nameEl.style.overflow = "hidden";
-    nameEl.style.textOverflow = "ellipsis";
-    nameEl.style.whiteSpace = "nowrap";
-    infoWrapper.appendChild(nameEl);
+    nameEl.title = displayLabel;
+    nameWrapper.appendChild(nameEl);
+    infoWrapper.appendChild(nameWrapper);
 
     if (mod.missing) {
-      nameEl.style.opacity = "0.6";
+      row.classList.add("is-missing");
       const missingEl = document.createElement("div");
+      missingEl.className = "mod-manage-kind";
       missingEl.textContent = t("Missing - add it again");
-      missingEl.style.cssText = "color:#a09b8c;font-size:11px;font-style:italic;flex:0 0 auto;";
-      infoWrapper.appendChild(missingEl);
+      nameWrapper.appendChild(missingEl);
     }
 
     row.appendChild(infoWrapper);
 
     const actions = document.createElement("div");
-    actions.style.display = "flex";
-    actions.style.alignItems = "center";
-    actions.style.gap = "8px";
-    actions.style.flex = "0 0 auto";
+    actions.className = "mod-manage-actions";
 
     if (onRename) {
       const renameButton = document.createElement("button");
@@ -4281,6 +4945,7 @@
       confirmDeleteMod(displayLabel, () => onDelete(deleteButton, row));
     });
     actions.appendChild(deleteButton);
+    addRefreshMarkers(row, nameWrapper, actions, mod);
 
     row.appendChild(actions);
     listContainer.appendChild(row);
@@ -4288,10 +4953,10 @@
 
   function renderModSelectionToolbar(listContainer, mods, selection, keyForMod, onDeleteSelected) {
     const toolbar = document.createElement("div");
-    toolbar.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-bottom:1px solid rgba(205,190,145,0.2);";
+    toolbar.className = "mod-manage-toolbar";
 
     const selectAllLabel = document.createElement("label");
-    selectAllLabel.style.cssText = "display:flex;align-items:center;gap:8px;color:#cdbe91;font-family:'Beaufort for LOL',serif;";
+    selectAllLabel.className = "mod-manage-select-all";
     const selectAll = document.createElement("input");
     selectAll.type = "checkbox";
     selectAll.setAttribute("aria-label", t("Select all mods"));
@@ -4502,7 +5167,7 @@
     listContainer.innerHTML = "";
     const mods = payload.mods || [];
     if (mods.length === 0) {
-      listContainer.innerHTML = `<div style="color: #cdbe91; text-align: center; padding: 20px; font-family: 'Beaufort for LOL', serif;">${escapeHtml(t("No custom mods installed for this champion."))}</div>`;
+      listContainer.innerHTML = `<div class="rose-manage-empty">${escapeHtml(t("No custom mods installed for this champion."))}</div>`;
       return;
     }
 
@@ -4686,7 +5351,7 @@
     listContainer.innerHTML = "";
     const mods = payload.mods || [];
     if (mods.length === 0) {
-      listContainer.innerHTML = `<div style="color: #cdbe91; text-align: center; padding: 20px; font-family: 'Beaufort for LOL', serif;">${escapeHtml(t("No custom mods installed in this category."))}</div>`;
+      listContainer.innerHTML = `<div class="rose-manage-empty">${escapeHtml(t("No custom mods installed in this category."))}</div>`;
       return;
     }
 
@@ -4875,7 +5540,7 @@
     }
 
     if (skins.length === 0) {
-      skinsListContainer.innerHTML = `<div style="color: #cdbe91; text-align: center; padding: 20px; font-family: 'Beaufort for LOL', serif;">${escapeHtml(t("No skins found for this champion."))}</div>`;
+      skinsListContainer.innerHTML = `<div class="rose-manage-empty">${escapeHtml(t("No skins found for this champion."))}</div>`;
       return;
     }
 
@@ -5010,6 +5675,8 @@
   const MOD_IMPORT_MIN_LOADING_MS = 700;
   // Matches the is-done fade out (1.25s delay + 0.25s)
   const MOD_IMPORT_DONE_MS = 1500;
+  // With a note to read: matches its later fade (4.6s delay + 0.4s)
+  const MOD_IMPORT_NOTES_MS = 5000;
   let modImportShownAt = 0;
   let modImportTimer = null;
 
@@ -5060,26 +5727,38 @@
     const imported = Array.isArray(payload.imported) ? payload.imported : [];
     const errors = Array.isArray(payload.importErrors) ? payload.importErrors : [];
     const failed = errors.length > 0;
-    // Several files: each line names its mod; one file: its name is already shown
-    const several = imported.length + errors.length > 1;
+    // A mod added with parts Rose cannot apply may look wrong or not work at
+    // all in game: an amber mark, never the check of a mod that will work
+    // whole. It can still be used, and the card stays until the user says
+    // they understood it may not look complete
+    const missing = imported.filter((item) => item?.notes && (item.notes.leftOut || item.notes.unusable));
     // An error the user has to read: no fade, a close button instead
     if (failed) overlay.classList.add("has-errors");
+    else if (missing.length) overlay.classList.add("has-warning");
     overlay.querySelector(".rose-mod-import-spinner").outerHTML = failed && !imported.length
       ? '<span class="rose-mod-import-error" aria-hidden="true">!</span>'
-      : '<svg class="rose-mod-import-check" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"></circle><path d="M15 27l7 7 15-15"></path></svg>';
+      : missing.length
+        ? '<svg class="rose-mod-import-check is-warning" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"></circle><path d="M26 14v15"></path><path d="M26 37v1"></path></svg>'
+        : '<svg class="rose-mod-import-check" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"></circle><path d="M15 27l7 7 15-15"></path></svg>';
     const title = failed && !imported.length
       ? t("Import failed")
-      : payload.partial
-        ? t("Some mods added")
-        : imported.length > 1 ? t("Mods added") : t("Mod added");
+      : missing.length
+        ? imported.length > 1 ? t("Mods added, some with missing parts") : t("Mod added with missing parts")
+        : payload.partial
+          ? t("Some mods added")
+          : imported.length > 1 ? t("Mods added") : t("Mod added");
     overlay.querySelector(".rose-mod-import-title").textContent = title;
 
     const card = overlay.querySelector(".rose-mod-import-card");
     const lines = [
-      ...errors.map((item) => ({ className: "is-error", text: importErrorText(item, several) })),
-      ...ltkCheckRepairedLines(imported, several),
-      ...baseSkinAdjustedLines(imported, several),
+      ...errors.map((item) => ({ className: "is-error", text: importErrorText(item) })),
+      ...imported.flatMap(importNoteTexts).map((text) => ({ className: "is-note", text })),
     ];
+    if (missing.length) {
+      lines.push({ className: "is-warning", text: missing.length > 1
+        ? t("You can still use them, but they may not look complete in game.")
+        : t("You can still use it, but it may not look complete in game.") });
+    }
     if (lines.length) {
       overlay.classList.add("has-notes");
       const list = document.createElement("div");
@@ -5093,70 +5772,52 @@
       });
       card.appendChild(list);
     }
-    if (failed) {
+    if (failed || missing.length) {
       const close = document.createElement("button");
       close.type = "button";
       close.className = "rose-mod-import-close";
-      close.textContent = t("Close");
+      close.textContent = failed ? t("Close") : t("OK, I understand");
       close.addEventListener("click", hideModImportLoading);
       card.appendChild(close);
       close.focus();
       return;
     }
-    modImportTimer = setTimeout(hideModImportLoading, lines.length ? MOD_IMPORT_DONE_MS * 2 : MOD_IMPORT_DONE_MS);
+    // Done: a click anywhere closes it now, rather than going to the client behind
+    overlay.addEventListener("click", hideModImportLoading);
+    modImportTimer = setTimeout(hideModImportLoading, lines.length ? MOD_IMPORT_NOTES_MS : MOD_IMPORT_DONE_MS);
   }
 
-  function ltkCheckRepairedLines(imported, several) {
-    return imported
-      .filter((item) => item && item.health && item.health.repaired > 0)
-      .map((item) => ({
-        className: "is-repaired",
-        text: several
-          ? t("LTK Manager repaired {name}.", { name: item.modName || item.fileName || "" })
-          : t("LTK Manager repaired this mod."),
-      }));
-  }
-
-  // A skin Rose wrote again so LTK Manager does not take it for a skinhack (_fix_base_skin in message_handler.py)
-  function baseSkinAdjustedLines(imported, several) {
-    return imported
-      .filter((item) => item && item.baseSkin)
-      .map((item) => ({
-        className: "is-repaired",
-        text: several
-          ? t("Rose adjusted {name} so LTK Manager won't treat it as a skinhack.", { name: item.modName || item.fileName || "" })
-          : t("Rose adjusted this mod so LTK Manager won't treat it as a skinhack."),
-      }));
-  }
-
-  // A failed import's line: LTK Manager's refusals (_rejected_import in message_handler.py) in the
-  // user's language, any other failure with Rose's error text
-  function importErrorText(item, several) {
-    const name = item.fileName || "";
-    if (item.code === "ltk_skinhack") {
-      return several
-        ? t("LTK Manager considers {name} a skinhack, so it won't be playable.", { name })
-        : t("LTK Manager considers this mod a skinhack, so it won't be playable.");
+  // What Rose found while preparing an added mod: parts it cannot apply, and
+  // a map mod whose own files are for another map than the one picked
+  function importNoteTexts(item) {
+    const notes = item && item.notes;
+    if (!notes) return [];
+    const name = item.modName || item.fileName || "";
+    const lines = [];
+    if (notes.madeFor) {
+      lines.push(t("{name} is made for {map}: Rose uses it there", { name, map: notes.madeFor }));
     }
-    if (item.code === "ltk_rejected") {
-      const reason = item.reason || "";
-      return several
-        ? t("LTK Manager found problems it can't repair in {name}, so it won't be playable. {reason}", { name, reason }).trim()
-        : t("LTK Manager found problems it can't repair in this mod, so it won't be playable. {reason}", { reason }).trim();
+    if (notes.unusable) {
+      lines.push(t("{name} cannot be applied to this game version", { name }));
+    } else if (notes.leftOut) {
+      lines.push(t("{name}: {count} part(s) will not be applied", { name, count: notes.leftOut }));
     }
-    if (item.code === "ltk_cleanup_failed") {
-      // Not "Failed to import": the mod was added, and stays
-      return several
-        ? t("LTK Manager rejected {name}, but Rose could not remove it. It is still in your library.", { name })
-        : t("LTK Manager rejected this mod, but Rose could not remove it. It is still in your library.");
-    }
-    return t("Failed to import {name}: {error}", { name, error: item.error || "" });
+    return lines;
   }
 
-  // Rose asks LTK Manager to check the added mods before it answers the import
-  function showModImportChecking() {
-    const title = document.querySelector("#rose-mod-import-loading .rose-mod-import-title");
-    if (title) title.textContent = t("Checking with LTK Manager...");
+  // Rose is preparing the added mod (placing it for the game): the loading says so
+  function showModImportProgress(payload) {
+    const overlay = document.getElementById("rose-mod-import-loading");
+    if (!overlay || overlay.classList.contains("is-done")) return;
+    const title = overlay.querySelector(".rose-mod-import-title");
+    if (title && payload && payload.stage === "preparing") {
+      title.textContent = t("Preparing {name}...", { name: payload.modName || "" });
+    }
+  }
+
+  // A failed import's line, with Rose's error text
+  function importErrorText(item) {
+    return t("Failed to import {name}: {error}", { name: item.fileName || "", error: item.error || "" });
   }
 
   function hideModImportLoading() {
@@ -5402,10 +6063,6 @@
       const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
       const fmtS = (n, digits = 2) => (typeof n === "number" && Number.isFinite(n) ? `${n.toFixed(digits)} s` : "");
       const curThreshold = typeof currentSettings?.threshold === "number" ? currentSettings.threshold : null;
-      const curMonitorTimeout =
-        typeof currentSettings?.monitorAutoResumeTimeout === "number"
-          ? currentSettings.monitorAutoResumeTimeout
-          : null;
 
       const escapeHtml = (value) =>
         String(value ?? "")
@@ -5423,11 +6080,6 @@
           code === "BASE_SKIN_FORCE_SLOW" ||
           code === "BASE_SKIN_VERIFY_FAILED" ||
           /Injection\s*Threshold/i.test(raw);
-        const isMonitorTimeout =
-          code === "AUTO_RESUME_TRIGGERED" ||
-          code === "MONITOR_AUTO_RESUME_TIMEOUT" ||
-          /Auto-Resume Timeout/i.test(raw) ||
-          /Monitor Auto-Resume Timeout/i.test(raw);
 
         if (isInjectionThreshold) {
           const thresholdAtMax =
@@ -5439,7 +6091,7 @@
 
           let fixText;
           if (thresholdAtMax) {
-            fixText = t("Fix: you're already at the maximum Injection Threshold. This usually means the injection is extremely slow. Try lighter mods, close heavy apps, move League/mods to an SSD, and consider adding antivirus exclusions for the League and Rose folders. Then retry.");
+            fixText = t("Fix: you're already at the maximum Injection Threshold, so the client itself is very slow to confirm the skin change. Close heavy apps, then retry. If it keeps happening, report it with your Rose logs.");
           } else if (hasTrackerData) {
             fixText = t('Fix: based on {games} game(s), base skin confirmation takes up to {ms}ms (p90). Recommended threshold: {seconds}s. Use the "Apply recommended" button below, or increase "Injection Threshold" manually.', { games: stats.confirmed_count, ms: stats.p90_ms, seconds: recS });
           } else {
@@ -5460,199 +6112,42 @@
           };
         }
 
-        if (isMonitorTimeout) {
-          const timeoutAtMax =
-            typeof curMonitorTimeout === "number" &&
-            Number.isFinite(curMonitorTimeout) &&
-            curMonitorTimeout >= (180 - 1e-6);
+        if (code === "GAME_FILES_NEED_REPAIR") {
           return {
-            title: t("LTK Manager was not ready in time"),
+            title: t("League's files could not be restored"),
             details: [
-              t("What it means: LTK Manager was not ready within the Monitor Auto-Resume Timeout, so Rose let the game play on without the skin."),
-              timeoutAtMax
-                ? t("Fix: you're already at the maximum Monitor Auto-Resume Timeout. This usually means the injection is extremely slow. Try lighter mods, close heavy apps, move League/mods to an SSD, and consider adding antivirus exclusions for the League and Rose folders. Then retry.")
-                : t('Fix: increase "Monitor Auto-Resume Timeout (seconds)" and click Save. If the warning is still there, increase it again and Save again. Once the warning is gone, try again.'),
+              t("What it means: Rose could not put back League's original files after a game, or found game files still holding a skin from an earlier game."),
+              t("Fix: repair the game: in the Riot Client, open League of Legends > settings > Repair, and let it finish. Then play as usual."),
             ],
           };
         }
 
-        const isLowDiskSpace =
-          code === 'LOW_DISK_SPACE' || /Low Disk Space/i.test(raw) || /not enough disk space/i.test(raw);
-        if (isLowDiskSpace) {
+        if (code === "INJECTION_FILES_LOCKED") {
           return {
-            title: t('Not enough disk space for injection'),
+            title: t("A game file was in use by another program"),
             details: [
-              t('What it means: Rose could not install the mod for the selected skin.'),
-              t('Fix: free up space on the drive containing Rose injection files, then retry. Map mods can require several GB.'),
+              t("What it means: Rose could not write the skin into League's files because another program had one of them open, so the game started without the skin."),
+              t("Fix: an antivirus scanning League's files can cause this: add League's folder to its exclusions, then retry the next game."),
             ],
           };
         }
 
-        if (code === 'LTF_MISSING') {
+        if (code === "INJECTION_OLD_GAME_RUNNING") {
           return {
-            title: t('Rose bridge files are missing'),
+            title: t("A game from earlier is still running"),
             details: [
-              t('What it means: Rose needs RoseCslol.exe in its rose-cslol folder to inject skins.'),
-              t("Fix: reinstall Rose (the files are part of every install). If an antivirus removed them, restore the files or add Rose's folder to its exclusions, then restart Rose."),
+              t("What it means: a game you played before never closed: it still runs in the background and keeps League's files open, so Rose could not write the skin."),
+              t("Fix: open Task Manager, end League of Legends.exe (or restart your PC), then play again."),
             ],
           };
         }
 
-        if (code === 'WINDOWS_ADMIN_SHELL') {
-          // Why Windows runs everything as administrator (windows_account.py)
-          const fixes = {
-            builtin: () => t("Fix: this is Windows' built-in Administrator account (some custom Windows builds set it up). Use Rose, League and LTK Manager from a regular Windows account (Settings > Accounts > Other users > Add account)."),
-            uac: () => t('Fix: turn User Account Control back on (search Windows for "Change User Account Control settings" and move the slider above "Never notify"), then restart the PC.'),
-          };
-          const fix = fixes[e?.cause];
+        if (code === "INJECTION_GAME_RUNNING") {
           return {
-            title: t('Windows runs every program as administrator'),
+            title: t("The game had already started"),
             details: [
-              t('What it means: LTK Manager refuses to apply skins when it runs as administrator, and Windows runs every program as administrator on this account.'),
-              fix ? fix() : t('Fix: use a regular Windows account, with User Account Control on.'),
-            ],
-          };
-        }
-
-        if (code === 'LEAGUE_ELEVATED' && e?.cause === 'setting') {
-          const detail = String(e?.detail || '').trim();
-          return {
-            title: t('League is set to run as administrator'),
-            details: [
-              t("What it means: LTK Manager refuses to apply skins while a League or Riot program is set to run as administrator in Windows' compatibility settings: {detail}", { detail }),
-              t('Fix: untick "Run this program as an administrator" in the Compatibility tab of the Properties of each program listed (for one marked "all users", under "Change settings for all users"), then restart League. For a program that no longer exists, delete its entry under AppCompatFlags\\Layers with regedit.'),
-            ],
-          };
-        }
-
-        if (code === 'LEAGUE_ELEVATED') {
-          return {
-            title: t('League runs as administrator'),
-            details: [
-              t('What it means: the League client was started as administrator, and LTK Manager cannot apply skins to it then.'),
-              t('Fix: close League and the Riot Client completely (also from the system tray), then start the Riot Client normally, not with "Run as administrator". If it still starts as administrator, untick "Run this program as an administrator" in the Compatibility tab of the Properties of RiotClientServices.exe, LeagueClient.exe and League of Legends.exe (also under "Change settings for all users").'),
-            ],
-          };
-        }
-
-        if (code === 'LTK_HEAVY_BUILTINS') {
-          const detail = String(e?.detail || '').trim();
-          return {
-            title: t("LTK Manager's built-in mods slow down every game"),
-            details: [
-              t("What it means: {detail} put every champion's archive (about 16 GB) into LTK Manager's overlay, so each build takes minutes and the game starts before the patcher.", { detail }),
-              t("Fix: quit Rose, open LTK Manager from the Start menu > Settings > Built-in mods, set Base skins to Off (or Modded champions) and limit Character inking to chosen champions, then close LTK Manager (also from the system tray) and start Rose again."),
-            ],
-          };
-        }
-
-        if (code === 'LTK_SLOW_MOD_CHECK') {
-          const seconds = String(e?.detail || '').trim() || '?';
-          return {
-            title: t("LTK Manager's mod check slows down the game's loading"),
-            details: [
-              t("What it means: LTK Manager checks each mod Rose installs, and on this PC that took {seconds}s while the game was loading, which can leave it on a black loading screen. It usually takes a few seconds: a hard drive or an antivirus scanning the files makes it this slow.", { seconds }),
-              t('Fix: quit Rose, open LTK Manager from the Start menu > Settings > Library, turn off "Automatically check mods", then close LTK Manager (also from the system tray) and start Rose again.'),
-            ],
-          };
-        }
-
-        if (code === 'LTK_MANAGER_MISSING') {
-          return {
-            title: t('LTK Manager is not installed'),
-            details: [
-              t('What it means: Rose applies skins through LTK Manager, which was not found on this PC.'),
-              t("Fix: check that RoseCslol.exe is still in Rose's _internal\rose-cslol folder, then restart Rose."),
-            ],
-          };
-        }
-
-        if (code === 'CUSTOM_SKIN_OUTDATED') {
-          const skin = String(e?.detail || '').trim();
-          return {
-            title: t('A custom skin needs to be added again'),
-            details: [
-              skin
-                ? t('What it means: {skin} was not prepared by this version of Rose (it was added with an older Rose, or while a game was running), so it may fail to show, or play without its sounds.', { skin })
-                : t('What it means: a custom skin was not prepared by this version of Rose (it was added with an older Rose, or while a game was running), so it may fail to show, or play without its sounds.'),
-              t('Fix: please update your custom skin by reinstalling it into Rose (remove it, then add it again).'),
-            ],
-          };
-        }
-
-        if (code === 'LTF_IMPORT_FAILED') {
-          const detail = String(e?.detail || '').trim();
-          return {
-            title: t('The mod could not be installed into LTK Manager'),
-            details: [
-              detail ? t('What happened: {detail}', { detail }) : t('What happened: LTK Manager refused the mod import.'),
-              t('Fix: free up some disk space, then retry. If it keeps happening, report it with your Rose logs.'),
-              t("Details are in ltk_api.log, in the ltk folder of Rose's logs (Rose's tray icon > Open Logs folder)."),
-            ],
-          };
-        }
-
-        // Kept in one place: it is also the key of its translations (ROSE-I18n)
-        const LTK_ADMIN_FIX = 'Fix: untick "Run this program as an administrator" in the Compatibility tab of the Properties of ltk-manager.exe and ltk_patcher_host.exe (for one marked "all users", under "Change settings for all users"), then close LTK Manager (also from the system tray) and retry.';
-        const CDP_FIX = "Fix: Rose could not reach LTK Manager's built-in browser. Restart your PC, then retry. If it keeps happening, use a regular Windows account (not the built-in Administrator) and check that your antivirus does not block LTK Manager.";
-        if (code === 'LTK_ELEVATED') {
-          const detail = String(e?.detail || '').trim();
-          return {
-            title: t('LTK Manager is set to run as administrator'),
-            details: [
-              t("What it means: Windows' compatibility settings run LTK Manager's programs as administrator, so it cannot be started for your Windows account and cannot patch League: {detail}", { detail }),
-              t(LTK_ADMIN_FIX),
-            ],
-          };
-        }
-
-        if (code === 'LAUNCHER_ELEVATED') {
-          const detail = String(e?.detail || '').trim();
-          return {
-            title: t("Rose's launcher is set to run as administrator"),
-            details: [
-              t("What it means: Windows' compatibility settings run Rose's ltk_launcher.exe as administrator, so Windows refuses to start it for your Windows account, LTK Manager does not start under explorer.exe and its patcher refuses the skins. Rose could not take that setting off by itself: {detail}", { detail }),
-              t('Fix: untick "Run this program as an administrator" in the Compatibility tab of the Properties of ltk_launcher.exe, in Rose\'s _internal\\injection\\tools folder (for one marked "all users", under "Change settings for all users"), then restart Rose.'),
-            ],
-          };
-        }
-
-        if (code === 'LTF_FAILED') {
-          const detail = String(e?.detail || '').trim();
-          // Why it failed (ltk_failure_cause in overlay_manager.py): what to
-          // do depends on it
-          const fixes = {
-            start: () => t("Fix: Rose could not start the skin injector. Check that RoseCslol.exe is still in Rose's _internal\rose-cslol folder: an antivirus may have removed it."),
-            inject: () => t("Fix: Rose's launcher started LTK Manager but could not get into it. With err=5 (access denied) above, Windows or an antivirus refused it: add Rose's folder to your antivirus exclusions, update Rose, then retry. If Rose runs as administrator through another Windows account than the one you are signed in with, make your own account an administrator instead."),
-            launcher_admin: () => t('Fix: Windows refused to start Rose\'s ltk_launcher.exe because it is set to run as administrator, so LTK Manager did not start under explorer.exe. Rose takes that setting off before it starts LTK Manager: retry the next game. If it happens again, untick "Run this program as an administrator" in the Compatibility tab of the Properties of ltk_launcher.exe, in Rose\'s _internal\\injection\\tools folder (also under "Change settings for all users"), then restart Rose.'),
-            running: () => t('Fix: close LTK Manager (also from the system tray), then retry. Rose starts it with its bridge and closes it again after the game.'),
-            late: () => t('Fix: the game started before the patcher was ready. Retry the next game.'),
-            bridge: () => t('Fix: LTK Manager closed while the game was running. Retry the next game. If it happens every game, report it with your Rose logs.'),
-            import: () => t('Fix: free up some disk space, then retry.'),
-            outdated: () => t('Fix: LTK Manager is too old for Rose: it does not know the commands Rose sends it. Update LTK Manager (or reinstall it from github.com/LeagueToolkit/ltk-manager/releases), then retry.'),
-            killed: () => t("Fix: another program closed LTK Manager, most often an antivirus. Add Rose's folder to its exclusions, then retry."),
-            crashed: () => t('Fix: LTK Manager crashed. Retry the next game. If it crashes every game, report it with your Rose logs.'),
-            cdp: () => t(CDP_FIX),
-            league_admin: () => t('Fix: League is set to run as administrator, and LTK Manager does not patch it then. Right-click League of Legends.exe and LeagueClient.exe (in the League of Legends folder) > Properties > Compatibility, untick "Run this program as an administrator" (also under "Change settings for all users"), then restart League.'),
-            signature: () => t("Fix: Windows could not verify the digital signature of LTK Manager's files: one was modified or damaged, and its patcher refuses to run. Reinstall LTK Manager from its official release (github.com/LeagueToolkit/ltk-manager/releases), then retry."),
-            host_missing: () => t("Fix: LTK Manager's own patcher (ltk_patcher_host.exe) is missing from its folder, most often removed by an antivirus. Reinstall LTK Manager, then add its folder (C:\\Program Files\\LTK Manager) to your antivirus exclusions."),
-            disabled: () => t("Fix: LTK Manager's integrity check turned the overlay off because of a mod (named above): it refuses a skin made of another skin's files. For a custom skin, use another one; for one of Rose's skins or chromas, the package is at fault: pick another skin or chroma and report it at github.com/Alban1911/LeagueSkins/issues."),
-            ltk_admin: () => t(LTK_ADMIN_FIX),
-            delivery: () => t("Fix: LTK Manager could not download its patcher: LTK's delivery service refused the request (the reason above). Rose cannot change that. Retry later, or from another network (without a VPN or proxy)."),
-            delivery_unreachable: () => t("Fix: LTK Manager could not connect to LTK's delivery service (patcher.leaguetoolkit.dev) to download its patcher: something on your PC or network blocks it. Allow ltk-manager.exe through your firewall and antivirus, turn off any VPN, proxy or DNS blocker, then retry."),
-            patcher_outdated: () => t("Fix: LTK Manager is out of date: its patcher does not support this League patch. Open LTK Manager from the Start menu, install the update it offers, then close it (also from the system tray) and retry. If it is already up to date, it has not caught up with this League patch yet: retry after its next update."),
-            corrupt: () => t("Fix: League could not read a file of the overlay, most often a mod made for an older patch. Turn your mods off, then back on one at a time to find it. LTK Manager's incident file (named above) lists the mods it suspects."),
-            incident: () => t("Fix: LTK Manager's incident file (named above) says what went wrong in the game and which mods it suspects."),
-            not_attached: () => t("Fix: LTK Manager's patcher found the game but could not get into it, so the game ran without skins. Check that League and the Riot Client are not set to run as administrator and that your antivirus does not block LTK Manager, then retry."),
-            manager_admin: () => t('Fix: LTK Manager runs as administrator, and it does not patch League then. Turn User Account Control back on, or use a regular Windows account (not the built-in Administrator), then restart the PC.'),
-          };
-          const fix = fixes[e?.cause];
-          return {
-            title: t('LTK patcher failed during injection'),
-            details: [
-              detail ? t('What happened: {detail}', { detail }) : t('What happened: the LTK patcher reported an error.'),
-              fix ? fix() : t('Fix: retry the next game. If it fails every game, report it with your Rose logs.'),
-              t("Details are in injector.log, in Rose's cslol-bridge folder."),
+              t("What it means: the game was already running when Rose came to write the skin into its files, so it played without the skin."),
+              t('Fix: retry the next game. If it keeps happening, increase "Injection Threshold (seconds)" and click Save.'),
             ],
           };
         }
@@ -6006,11 +6501,17 @@
       bridge.subscribe("champions-list-response", handleChampionsListResponse);
       bridge.subscribe("champion-skins-response", handleChampionSkinsResponse);
       bridge.subscribe("mod-import-started", showModImportLoading);
-      bridge.subscribe("mod-import-checking", showModImportChecking);
+      bridge.subscribe("mod-import-progress", showModImportProgress);
       bridge.subscribe("folder-opened-response", handleFolderOpenedResponse);
+      bridge.subscribe("game-maps-response", handleGameMapsResponse);
       // A Rose that closes mid-import never answers it
       bridge.onDisconnect(hideModImportLoading);
       bridge.subscribe("manage-categories-response", handleManageCategoriesResponse);
+      bridge.subscribe("release-notes", renderReleaseNotes);
+      bridge.subscribe("mods-refresh-state", handleModsRefreshState);
+      bridge.subscribe("mods-refresh-progress", handleModsRefreshProgress);
+      bridge.subscribe("mods-refresh-result", handleModsRefreshResult);
+      bridge.subscribe("phase-change", handleModsRefreshPhase);
       bridge.subscribe("manage-champion-mods-response", handleManageSkinModsResponse);
       bridge.subscribe("manage-category-mods-response", handleManageCategoryModsResponse);
       bridge.subscribe("champion-mod-image-updated", handleChampionModImageUpdated);
@@ -6025,6 +6526,7 @@
       bridge.onReady(() => {
         requestSettings();
         requestDiagnostics();
+        requestModsRefreshState();
         startBadgeObserver();
         startReconnectObserver();
 

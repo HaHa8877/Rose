@@ -1321,6 +1321,33 @@
     return entry.chromas.map((chroma) => ({ ...chroma }));
   }
 
+  // The preview of a skin's own look, the "Default" of its chroma panel: the
+  // path the client gives for it (chromaPath). Riot moved these previews
+  // (.../Skins/Skin02/ChromaPreview.ChromaAssetMigration.png), so the path once
+  // built from the ids (champion-chroma-images/{champion}/{skin}.png) answers
+  // 400 for them; it stays as the last resort, for a skin the client has not
+  // described yet.
+  function defaultChromaImagePath(skinData, championId, baseSkinId) {
+    const numericId = getNumericId(baseSkinId);
+    const describes = (skin) =>
+      skin && getNumericId(skin.id) === numericId && (skin.chromaPath || skin.chromaPreviewPath);
+    const own = describes(skinData);
+    if (own) {
+      return own;
+    }
+    const cachedChampionId = Number.isFinite(numericId) ? skinToChampionMap.get(numericId) : null;
+    const cached = championSkinCache.get(
+      Number.isFinite(cachedChampionId) ? cachedChampionId : championId
+    )?.get(numericId)?.rawSkin;
+    const known = describes(cached);
+    if (known) {
+      return known;
+    }
+    return championId && baseSkinId
+      ? `/lol-game-data/assets/v1/champion-chroma-images/${championId}/${baseSkinId}.png`
+      : null;
+  }
+
   function resolveBaseSkinId(skinId) {
     const numericId = getNumericId(skinId);
     if (!Number.isFinite(numericId)) {
@@ -1922,6 +1949,19 @@
     }
   }
 
+  // The button an item holds itself, not one of an item nested in it: a
+  // carousel item can hold the thumbnail wrapper that has the button, and
+  // taking that one for its own removed it at each scan, the wrapper made it
+  // again, and the page changed ~150 times a second (issue #617)
+  function ownButton(item) {
+    return Array.from(item.children || []).find((child) => child.classList.contains(BUTTON_CLASS)) || null;
+  }
+
+  // An item whose button something else keeps removing is not given one
+  // again before this long: a scan follows every change of the page
+  const BUTTON_RECREATE_MS = 400;
+  const buttonCreatedAt = new WeakMap();
+
   function ensureFakeButton(skinItem) {
     if (!skinItem) {
       return;
@@ -1943,7 +1983,7 @@
     ) {
       // Before lock, only keep the current skin's button. The carousel can
       // expose the selected skin before Python broadcasts the lock state.
-      const existingButton = skinItem.querySelector(BUTTON_SELECTOR);
+      const existingButton = ownButton(skinItem);
       if (existingButton) {
         existingButton.remove();
       }
@@ -1953,7 +1993,7 @@
     // Skip HOL skins - they are handled by ROSE-FormsWheel
     if (currentSkinId && HOL_SKIN_IDS.has(currentSkinId)) {
       // Remove existing button if it exists (shouldn't be there, but clean up just in case)
-      const existingButton = skinItem.querySelector(BUTTON_SELECTOR);
+      const existingButton = ownButton(skinItem);
       if (existingButton) {
         existingButton.remove();
       }
@@ -1988,7 +2028,7 @@
     }
 
     // Check if button already exists
-    let existingButton = skinItem.querySelector(BUTTON_SELECTOR);
+    let existingButton = ownButton(skinItem);
 
     // Debug logging for troubleshooting - only log when state changes
     if (isCurrent) {
@@ -2036,6 +2076,11 @@
     // Create and inject the fake button
     try {
       if (!existingButton) {
+        const createdAt = buttonCreatedAt.get(skinItem);
+        if (createdAt !== undefined && Date.now() - createdAt < BUTTON_RECREATE_MS) {
+          return;  // removed right after it was made: the next scan makes it again
+        }
+        buttonCreatedAt.set(skinItem, Date.now());
         const fakeButton = createFakeButton();
 
         // For Swiftplay mode (thumbnail-wrapper with active-skin), place button directly on thumbnail-wrapper
@@ -2451,12 +2496,8 @@
       const baseSkinId = resolveBaseSkinId(extractSkinIdFromData(skinData));
       const championId = getChampionIdFromContext(skinData, baseSkinId, null);
 
-      // Include the base skin as the first option (default)
-      // Construct image path for default chroma: /lol-game-data/assets/v1/champion-chroma-images/{championId}/{skinId}.png
-      const defaultImagePath =
-        championId && baseSkinId
-          ? `/lol-game-data/assets/v1/champion-chroma-images/${championId}/${baseSkinId}.png`
-          : null;
+      // Include the base skin as the first option (default), with the client's own preview of it
+      const defaultImagePath = defaultChromaImagePath(skinData, championId, baseSkinId);
 
       const baseSkinChroma = {
         id: baseSkinId,
@@ -2506,12 +2547,8 @@
       const championId = getChampionIdFromContext(skinData, baseSkinId, null);
       registerChromaChildren(baseSkinId, childSkins);
 
-      // Include the base skin as the first option (default)
-      // Construct image path for default chroma: /lol-game-data/assets/v1/champion-chroma-images/{championId}/{skinId}.png
-      const defaultImagePath =
-        championId && baseSkinId
-          ? `/lol-game-data/assets/v1/champion-chroma-images/${championId}/${baseSkinId}.png`
-          : null;
+      // Include the base skin as the first option (default), with the client's own preview of it
+      const defaultImagePath = defaultChromaImagePath(skinData, championId, baseSkinId);
 
       const baseSkinChroma = {
         id: baseSkinId,
@@ -2557,12 +2594,8 @@
       );
       const championId = getChampionIdFromContext(skinData, baseSkinId, null);
 
-      // Include the base skin as the first option (default)
-      // Construct image path for default chroma: /lol-game-data/assets/v1/champion-chroma-images/{championId}/{skinId}.png
-      const defaultImagePath =
-        championId && baseSkinId
-          ? `/lol-game-data/assets/v1/champion-chroma-images/${championId}/${baseSkinId}.png`
-          : null;
+      // Include the base skin as the first option (default), with the client's own preview of it
+      const defaultImagePath = defaultChromaImagePath(skinData, championId, baseSkinId);
 
       const baseSkinChroma = {
         id: baseSkinId,

@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-CSLOL Skin Injector
-Handles the actual skin injection using CSLOL tools
+Skin injector.
+
+Resolves the chosen skin from the stored library, prepares it, and hands it
+to the injection backend (injection.core.backend, WadAlign), which patches
+the game's WADs on disk.
 """
 
-import re
-import sys
 import time
 import shutil
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from utils.core.logging import get_logger, log_action, log_success
+from utils.core.logging import get_logger
 from utils.core.paths import get_classic_skins_dir, get_skins_dir, get_injection_dir
 from utils.core.issue_reporter import report_issue
 from utils.core.junction import safe_remove_entry
@@ -20,69 +21,26 @@ from utils.core.junction import safe_remove_entry
 from ..classic import to_classic_champion_id, to_library_id, to_library_skin_name
 from ..config.config_manager import ConfigManager
 from ..game.game_detector import GameDetector
-from ..tools.tools_manager import ToolsManager
 from ..mods.zip_resolver import ZipResolver
 from ..mods.mod_manager import ModManager
-from ..overlay.cslol_manager import CslolOverlayManager
-from ..overlay.process_manager import ProcessManager
-from ..loadingname.loading_name import build as build_loading_name, parent_skin_id, parse_skin_id
+from .backend import WadAlignBackend
 
 log = get_logger()
 
 
 class SkinInjector:
-    """CSLOL-based skin injector"""
-    
-    def __init__(self, tools_dir: Path = None, mods_dir: Path = None, zips_dir: Path = None, game_dir: Optional[Path] = None):
-        # Use injection folder as base if paths not provided
-        # Handle both frozen (PyInstaller) and development environments
-        if getattr(sys, 'frozen', False):
-            # Running as compiled executable (PyInstaller)
-            # Handle both onefile (_MEIPASS) and onedir (_internal) modes
-            if hasattr(sys, '_MEIPASS'):
-                # One-file mode: tools are in _MEIPASS (temporary extraction directory)
-                base_path = Path(sys._MEIPASS)
-                injection_dir = base_path / "injection"
-                log.debug(f"Found injection directory at: {injection_dir} (onefile mode)")
-            else:
-                # One-dir mode: tools are alongside executable
-                base_dir = Path(sys.executable).parent
-                
-                # Check multiple locations for injection tools (PyInstaller can place them in different spots)
-                possible_injection_dirs = [
-                    base_dir / "injection",  # Direct path
-                    base_dir / "_internal" / "injection",  # _internal folder
-                ]
-                
-                injection_dir = None
-                for dir_path in possible_injection_dirs:
-                    if dir_path.exists():
-                        injection_dir = dir_path
-                        log.debug(f"Found injection directory at: {injection_dir}")
-                        break
-                
-                if not injection_dir:
-                    # Fallback to first option if neither exists
-                    injection_dir = possible_injection_dirs[0]
-                    log.warning(f"Injection directory not found, using default: {injection_dir}")
-        else:
-            # Running as Python script
-            injection_dir = Path(__file__).parent.parent
-        
-        # If tools_dir is provided, use it
-        if tools_dir:
-            self.tools_dir = tools_dir
-        else:
-            self.tools_dir = injection_dir / "tools"
-        
+    """Prepares a skin and applies it through the injection backend."""
+
+    def __init__(self, mods_dir: Path = None, zips_dir: Path = None, game_dir: Optional[Path] = None,
+                 map_id_source: Optional[Callable[[], Optional[int]]] = None):
         # Use user data directory for mods and skins to avoid permission issues
         self.mods_dir = mods_dir or get_injection_dir() / "mods"
         self.zips_dir = zips_dir or get_skins_dir()
-        
+
         # Initialize managers
         self.config_manager = ConfigManager()
         self.game_detector = GameDetector(self.config_manager)
-        
+
         # Only detect if game_dir not provided - never use invalid fallback paths
         if game_dir is not None:
             self.game_dir = game_dir
@@ -90,31 +48,24 @@ class SkinInjector:
             _, self.client_dir = self.game_detector.detect_paths()
         else:
             self.game_dir, self.client_dir = self.game_detector.detect_paths()
-        
+
         # Create directories if they don't exist
         self.mods_dir.mkdir(parents=True, exist_ok=True)
         self.zips_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Initialize managers
-        self.tools_manager = ToolsManager(self.tools_dir)
+
+        # Resolvers for the stored skin library
         self.zip_resolver = ZipResolver(self.zips_dir)
         # Rift Classic skins (LeagueSkins' classic/ folder, keyed by Classic champion IDs)
         self.classic_dir = get_classic_skins_dir()
         self.classic_resolver = ZipResolver(self.classic_dir)
         self.mod_manager = ModManager(self.mods_dir)
-        self.process_manager = ProcessManager()
-        # Why the library could not hand us a package, for the report below.
-        self._library_note: Optional[str] = None
-        # cslol bridge: the LTK Manager injection leg is replaced by our own
-        # injector, so no LTK install checks are involved anywhere.
-        self.overlay_manager = CslolOverlayManager(self.tools_dir, self.mods_dir, self.game_dir, self.process_manager)
-        
+
+        # The backend that applies prepared mods to the game
+        self.backend = WadAlignBackend(self.game_dir, map_id_source)
+
         # Store last injection timing data
         self.last_injection_timing = None
-        
-        # Check for CSLOL tools
-        self.tools_manager.check_tools_available()
-    
+
     def _resolve_zip(self, zip_arg: str, chroma_id: int = None, skin_name: str = None, champion_name: str = None, champion_id: int = None, classic: bool = False) -> Optional[Path]:
         """Resolve a ZIP by name or path with fuzzy matching (from the Classic library in Rift Classic)"""
         if classic:
@@ -128,107 +79,20 @@ class SkinInjector:
         champion_id = to_classic_champion_id(champion_id)
         champion_dir = self.classic_dir / str(champion_id)
         return to_library_skin_name(champion_dir, skin_name), to_library_id(champion_dir, chroma_id), champion_id
-    
+
     def _clean_mods_dir(self):
         """Clean the mods directory"""
         self.mod_manager.clean_mods_dir()
-    
-    def _clean_overlay_dir(self):
-        """Clean the overlay directory to prevent file lock issues"""
-        self.mod_manager.clean_overlay_dir()
-    
+
     def _link_archive(self, zp: Path) -> Path:
         """Put a skin archive into the mod directory (ModManager.link_archive)"""
         return self.mod_manager.link_archive(zp)
-    
-    def _mk_run_overlay(self, mod_names: List[str], timeout: int = 120, stop_callback=None) -> int:
-        """Create and run overlay"""
-        result = self.overlay_manager.mk_run_overlay(mod_names, timeout, stop_callback)
-        # Sync timing data
-        self.last_injection_timing = self.overlay_manager.last_injection_timing
-        return result
-    
-    def _mk_overlay_only(self, mod_names: List[str], timeout: int = 60) -> int:
-        """Install the mods into LTK Manager without starting the patcher - for testing"""
-        result = self.overlay_manager.mk_overlay_only(mod_names, timeout)
-        # Sync timing data
-        self.last_injection_timing = self.overlay_manager.last_injection_timing
-        return result
-    
-    def _library_ids(self, skin_name: str, chroma_id: int, champion_id: int) -> Optional[tuple]:
-        """The (champion, full skin) pair the library keys on, if we can tell."""
-        if not champion_id:
-            return None
-        candidate = chroma_id
-        if not candidate and skin_name:
-            match = re.search(r"(\d+)$", str(skin_name).strip())
-            if match:
-                candidate = int(match.group(1))
-        if not candidate:
-            return None
-        skin_id = int(candidate)
-        if skin_id <= 0 or skin_id % 1000 == 0 or skin_id < 1000:
-            # a base skin is the game's own model: the library has no package for it.
-            # `skin_106` (no full id) is the champion's default skin, not skin 106 of it.
-            return None
-        return int(champion_id), skin_id
 
-    def _library_package(
-        self, skin_name: str, chroma_id: int, champion_id: int
-    ) -> Optional[Path]:
-        """Ask the skin library for a package this PC has never downloaded.
-
-        Until this existed the resolver only ever looked at the files already on
-        the disk, so a skin the library *does* have still failed with "not found
-        on your PC" (spec 007, US1).
-        """
-        ids = self._library_ids(skin_name, chroma_id, champion_id)
-        if ids is None:
-            return None
-        champ_id, skin_id = ids
-        self._library_note = None
-        try:
-            from ..overlay import cslol_manager as cslol
-            from skinlib import ensure as skinlib_ensure
-
-            catalogue = cslol._remote_catalogue()
-        except Exception as exc:
-            log.debug(f"[SKINLIB] the library is unavailable: {exc}")
-            return None
-        if catalogue is None:
-            return None
-        try:
-            log.info(f"[INJECT] skin {skin_id} is not on disk; asking the library for it")
-            result = skinlib_ensure.ensure_skin(
-                champ_id, skin_id, str(self.zips_dir), catalogue, log=log.info
-            )
-        except Exception as exc:
-            log.warning(f"[SKINLIB] could not prepare skin {skin_id}: {exc}")
-            return None
-        if result.ok and result.path:
-            log.info(
-                f"[SKINLIB] downloaded skin {skin_id} (champion {champ_id}) "
-                f"in one pass: {result.bytes} bytes"
-            )
-            return Path(result.path)
-        if result.state == "missing":
-            self._library_note = result.detail or "not in the catalogue"
-            log.info(f"[SKINLIB] skin {skin_id} is not in the library catalogue ({self._library_note})")
-        elif result.state == "failed":
-            log.warning(
-                f"[SKINLIB] 皮肤下载失败 skin={skin_id} 原因={result.failure_kind} ({result.detail})"
-            )
-        return None
-
-    def _missing_message(self, skin_name: str, classic: bool) -> str:
-        if classic:
-            return "Injection failed: this skin has no Rift Classic version on your PC."
-        if self._library_note:
-            return (
-                "Injection failed: this skin is not in the skin library "
-                f"({self._library_note})."
-            )
-        return "Injection failed: skin file not found on your PC."
+    def _apply(self, mod_names: List[str], timeout: int = 120, stop_callback=None) -> int:
+        """Apply the prepared mods through the backend. Returns 0 on success."""
+        ok = self.backend.apply_mods(self.mods_dir, mod_names, stop_callback=stop_callback, timeout=timeout)
+        self.last_injection_timing = self.backend.last_injection_timing
+        return 0 if ok else 1
 
     def prepare_skin_mods(
         self,
@@ -238,16 +102,12 @@ class SkinInjector:
         champion_name: str = None,
         champion_id: int = None,
         classic: bool = False,
-        report: bool = True,
     ) -> Optional[List[str]]:
-        """Put the skin (and its loading screen name mod) into *target_dir*.
+        """Put the skin into *target_dir*.
 
-        Returns the mod folder names, or None when the skin is not on this PC
-        (report=False keeps that out of Troubleshooting: the staging during the
-        countdown leaves the reporting to the injection).
+        Returns the mod folder names, or None when the skin is not on this PC.
         """
         resolver, skins_dir = self.zip_resolver, self.zips_dir
-        self._library_note = None
         if classic:
             skin_name, chroma_id, champion_id = self._classic_library_ids(skin_name, chroma_id, champion_id)
             resolver, skins_dir = self.classic_resolver, self.classic_dir
@@ -259,46 +119,29 @@ class SkinInjector:
             base_skin_name = ' '.join(skin_name.split()[:-1])
 
         zp = resolver.resolve_zip(skin_name, chroma_id, base_skin_name, champion_name, champion_id)
-        if not zp and not classic:
-            zp = self._library_package(skin_name, chroma_id, champion_id)
         if not zp:
             log.error(f"[INJECT] Skin '{skin_name}' not found in {skins_dir}")
-            if report:
-                report_issue(
-                    "SKIN_ZIP_NOT_FOUND",
-                    "error",
-                    self._missing_message(skin_name, classic),
-                    details={"skin": skin_name, "library": self._library_note or ""},
-                    hint=(
-                        "This skin is not in the skin library; pick another one from "
-                        "the Skin Library window."
-                        if self._library_note
-                        else "Download the skin first, or check your skins folder."
-                    ),
-                )
-                avail = self._available_skins(skins_dir)
-                if avail:
-                    log.info("[INJECT] Available skins (first 10):")
-                    for a in avail:
-                        log.info(f"  - {a.name}")
+            report_issue(
+                "SKIN_ZIP_NOT_FOUND",
+                "error",
+                "Injection failed: skin file not found on your PC."
+                if not classic else "Injection failed: this skin has no Rift Classic version on your PC.",
+                details={"skin": skin_name},
+                hint="Download the skin first, or check your skins folder.",
+            )
+            avail_zip = list(skins_dir.rglob('*.zip'))
+            avail_fantome = list(skins_dir.rglob('*.fantome'))
+            avail = avail_zip + avail_fantome
+            if avail:
+                log.info("[INJECT] Available skins (first 10):")
+                for a in avail[:10]:
+                    log.info(f"  - {a.name}")
             return None
 
         log.debug(f"[INJECT] Using skin file: {zp}")
         mod_manager = self.mod_manager if Path(target_dir) == self.mods_dir else ModManager(Path(target_dir))
         mod_folder = mod_manager.link_archive(zp)
-        mod_names = [mod_folder.name]
-
-        # An injected skin runs as the champion's default one, so the loading screen prints the champion's name. This
-        # adds a mod that puts the skin's name there instead, built from the player's own game files (their language,
-        # their patch). It never fails the injection: without it the screen simply reads as it did before.
-        # A chroma shows its skin's name ("Arcana Aurora", not "Arcana Aurora (Rose Quartz)").
-        loading_name_mod = build_loading_name(
-            self.game_dir, Path(target_dir), mod_folder,
-            parent_skin_id(zp, parse_skin_id(skin_name, champion_id)),
-        )
-        if loading_name_mod:
-            mod_names.append(loading_name_mod)
-        return mod_names
+        return [mod_folder.name]
 
     def inject_skin(
         self,
@@ -311,23 +154,12 @@ class SkinInjector:
         extra_mods_callback: Optional[Callable[["SkinInjector"], List[str]]] = None,
         classic: bool = False,
     ) -> bool:
-        """Inject a single skin (with optional chroma and party mods)
-        
-        Args:
-            skin_name: Name of skin to inject
-            timeout: Timeout for injection process
-            stop_callback: Callback to check if injection should stop
-            chroma_id: Optional chroma ID to inject specific chroma variant
-            extra_mods_callback: Optional callback(injector) -> list of extra mod folder names (e.g. party skins)
-            classic: Rift Classic game: inject the stored Classic skin instead
-        """
+        """Inject a single skin (with optional chroma and party mods)."""
         injection_start_time = time.time()
 
-
-        # Clean mods and overlay directories, then link the new skin
+        # Clean the mods directory, then link the new skin
         clean_start = time.time()
         self._clean_mods_dir()
-        self._clean_overlay_dir()
         clean_duration = time.time() - clean_start
         log.debug(f"[INJECT] Directory cleanup took {clean_duration:.2f}s")
 
@@ -353,53 +185,33 @@ class SkinInjector:
             except Exception as e:
                 log.warning(f"[INJECT] Extra mods callback failed: {e}")
 
-        # Tell the cslol injector which skin to bake into the next overlay.
-        try:
-            pending_skin = parse_skin_id(skin_name, champion_id)
-        except Exception:
-            pending_skin = None
-        if hasattr(self.overlay_manager, "set_pending_skin"):
-            self.overlay_manager.set_pending_skin(pending_skin, champion_id)
+        # Apply through the backend
+        result = self._apply(mod_names, timeout, stop_callback)
 
-        # Create and run overlay
-        result = self._mk_run_overlay(mod_names, timeout, stop_callback)
-        
-        # Get the import duration from stored timing data
-        import_duration = self.last_injection_timing.get('import_duration', 0.0) if self.last_injection_timing else 0.0
-        
         total_duration = time.time() - injection_start_time
-        session_duration = total_duration - clean_duration - extract_duration - import_duration
-        
-        # Log timing breakdown
+
         if result == 0:
-            log.info(f"[INJECT] Completed in {total_duration:.2f}s (import: {import_duration:.2f}s, patcher: {session_duration:.2f}s)")
+            log.info(f"[INJECT] Completed in {total_duration:.2f}s")
         else:
-            log.warning(f"[INJECT] Failed - timeout or error after {total_duration:.2f}s (import: {import_duration:.2f}s)")
+            log.warning(f"[INJECT] Failed after {total_duration:.2f}s")
             report_issue(
                 "INJECTION_FAILED",
                 "warning",
                 "Injection failed.",
-                details={"total_s": f"{total_duration:.2f}", "import_s": f"{import_duration:.2f}", "skin": skin_name},
+                details={"total_s": f"{total_duration:.2f}", "skin": skin_name},
                 hint="Check Rose logs for details, then retry.",
             )
-        
+
         return result == 0
-    
+
     def inject_extra_mods(
         self,
         extra_mods_callback: Callable[["SkinInjector"], List[str]],
         timeout: int = 120,
         stop_callback=None,
     ) -> bool:
-        """Inject only extra mods (e.g. party members' skins), without a skin of our own
-
-        Args:
-            extra_mods_callback: callback(injector) -> list of mod folder names it prepared
-            timeout: Timeout for injection process
-            stop_callback: Callback to check if injection should stop
-        """
+        """Inject only extra mods (e.g. party members' skins), without a skin of our own."""
         self._clean_mods_dir()
-        self._clean_overlay_dir()
 
         try:
             mod_names = extra_mods_callback(self) or []
@@ -411,60 +223,47 @@ class SkinInjector:
             return False
 
         log.info(f"[INJECT] Injecting {len(mod_names)} party/extra mod(s): {', '.join(mod_names)}")
-        result = self._mk_run_overlay(mod_names, timeout, stop_callback)
+        result = self._apply(mod_names, timeout, stop_callback)
         if result != 0:
             log.warning(f"[INJECT] Party/extra mods injection failed with code {result}")
         return result == 0
 
-    def inject_mods_only(self, timeout: int = 60, stop_callback=None) -> bool:
-        """Disabled: installed mods folder removed"""
-        log.warning("[INJECT] Mods-only injection is disabled (installed mods folder removed)")
-        return False
-    
     def inject_skin_for_testing(self, skin_name: str) -> bool:
-        """Inject a skin for testing - installs it without starting the patcher"""
+        """Inject a skin for testing - prepares and applies it through the backend"""
         try:
             log.debug(f"[INJECT] Starting test injection for: {skin_name}")
-            
+
             # Find the skin ZIP
             zp = self._resolve_zip(skin_name)
             if not zp:
                 log.error(f"[INJECT] Skin '{skin_name}' not found in {self.zips_dir}")
                 return False
-            
+
             log.debug(f"[INJECT] Using skin file: {zp}")
-            
+
             # Clean and link
             injection_start_time = time.time()
             self._clean_mods_dir()
-            clean_duration = time.time() - injection_start_time
 
-            extract_start_time = time.time()
             mod_folder = self._link_archive(zp)
-            extract_duration = time.time() - extract_start_time
-
             if not mod_folder:
                 log.error(f"[INJECT] Failed to link skin: {skin_name}")
                 return False
-            
-            # Run the install only (no patcher)
-            result = self._mk_overlay_only([mod_folder.name])
-            
-            # Get the import duration from stored timing data
-            import_duration = self.last_injection_timing.get('import_duration', 0.0) if self.last_injection_timing else 0.0
+
+            result = self._apply([mod_folder.name])
             total_duration = time.time() - injection_start_time
-            
+
             if result == 0:
-                log.info(f"[INJECT] Test injection completed in {total_duration:.2f}s (clean: {clean_duration:.2f}s, link: {extract_duration:.2f}s, import: {import_duration:.2f}s)")
+                log.info(f"[INJECT] Test injection completed in {total_duration:.2f}s")
                 return True
             else:
                 log.error(f"[INJECT] Test injection failed with code: {result}")
                 return False
-                
+
         except Exception as e:
             log.error(f"[INJECT] Test injection failed: {e}")
             return False
-    
+
     def clean_system(self) -> bool:
         """Clean the injection system"""
         try:
@@ -473,6 +272,7 @@ class SkinInjector:
                 for entry in self.mods_dir.iterdir():
                     safe_remove_entry(entry)
                 shutil.rmtree(self.mods_dir, ignore_errors=True)
+            # Left by Rose 1.5.10 and older, whose patcher built its overlay there
             overlay_dir = self.mods_dir.parent / "overlay"
             if overlay_dir.exists():
                 shutil.rmtree(overlay_dir, ignore_errors=True)
@@ -481,54 +281,19 @@ class SkinInjector:
         except Exception as e:
             log.error(f"[INJECT] Failed to clean system: {e}")
             return False
-    
-    def stop_overlay_process(self):
-        """Stop the current overlay process"""
-        # Since they share the same reference, stopping via process_manager updates both
-        self.process_manager.stop_overlay_process()
-    
-    def kill_all_runoverlay_processes(self):
-        """Kill all LTK Manager processes (for ChampSelect cleanup)"""
-        self.process_manager.kill_all_runoverlay_processes()
-    
-    def kill_all_modtools_processes(self):
-        """Kill all LTK Manager processes (for application shutdown)"""
-        self.process_manager.kill_all_modtools_processes()
 
-    def stop_injection_by_user(self):
-        """Stop the running injection at the user's request"""
-        self.process_manager.stop_injection_by_user()
-        # 94c3f0d made the bridge run from app start, so ending the session no longer stops
-        # injection: it keeps its push endpoint and rebuilds on the next pick. FR-018 asks for one
-        # action that stops all injection, so this also ends the process and drops the overlay.
-        try:
-            self.overlay_manager.stop_injector("the user asked to stop injection")
-        except Exception as exc:
-            log.warning(f"[INJECT] cslol: could not stop the bridge on the user's request: {exc}")
+    def stop_injection(self):
+        """The injection is over (the game ended, the user stopped it): take the skin out"""
+        self.backend.stop()
 
-    def _available_skins(self, skins_dir: Path, limit: int = 10) -> List[Path]:
-        """A few package names for the log, without walking the whole library.
+    def restore_game_files(self):
+        """Take any applied skin back out of the game's files (for ChampSelect cleanup)"""
+        self.backend.restore()
 
-        This runs only when a skin could not be found, and its job is a hint, not an inventory:
-        walking a library of ~2,000 packages here would cost seconds and would break the rule that
-        no regular path enumerates the library (FR-005). Two levels cover both layouts we write
-        (``<champ>/<full>.fantome`` and ``<champ>/<full>/<full>.fantome``).
-        """
-        found: List[Path] = []
-        try:
-            for entry in sorted(skins_dir.iterdir()):
-                if entry.is_dir():
-                    for child in sorted(entry.iterdir()):
-                        if child.suffix.lower() in ('.zip', '.fantome'):
-                            found.append(child)
-                        elif child.is_dir():
-                            for grandchild in sorted(child.iterdir()):
-                                if grandchild.suffix.lower() in ('.zip', '.fantome'):
-                                    found.append(grandchild)
-                elif entry.suffix.lower() in ('.zip', '.fantome'):
-                    found.append(entry)
-                if len(found) >= limit:
-                    break
-        except OSError:
-            pass
-        return found[:limit]
+    def watch_game_exit(self):
+        """The game started: its files are restored as soon as its process exits"""
+        self.backend.watch_game()
+
+    def shutdown(self):
+        """Release the backend (for application shutdown)"""
+        self.backend.shutdown()

@@ -33,9 +33,6 @@ def initialize_core_components(args, injection_threshold: Optional[float] = None
     # Check for admin rights FIRST (required for injection to work)
     ensure_admin_rights()
 
-    # The LTK elevation check went away with the LTK injection leg: the cslol
-    # bridge does not care how the League client or the shell account runs.
-
     # Ensure mods directory layout exists early (and clean unknown root categories)
     try:
         ModStorageService()
@@ -92,13 +89,6 @@ def initialize_core_components(args, injection_threshold: Optional[float] = None
         log.info("Injection manager initialized")
         # Don't initialize injection system yet - wait for WebSocket to be active
         # This will be called in main/__init__.py after WebSocket is ready
-        
-        # Hash check is now handled by the launcher before the app starts
-        # No need to check again here - launcher ensures hashes are ready
-        if getattr(args, "dev", False):
-            log.info("Skipping hashes.game.txt check (dev mode)")
-        else:
-            log.debug("Hashes should already be ready (checked by launcher)")
     except Exception as e:
         log.error("=" * 80)
         log.error("FATAL ERROR DURING INJECTION MANAGER INITIALIZATION")

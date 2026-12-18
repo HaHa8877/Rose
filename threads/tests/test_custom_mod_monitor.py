@@ -5,13 +5,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from injection.mods.ltk_ref import ltk_ref
-from injection.mods.mod_facts import ModFacts
-from injection.mods.mod_source import LtkEntry, RoseFile
+from injection.mods.mod_source import RoseFile
 from injection.mods.storage import ModStorageService
 from threads.handlers.injection_trigger import InjectionTrigger
-
-FONT_ID = "d6f841c7-140b-4ac2-a11c-b37e18eb8006"
 
 
 class CustomModInjectionCase(unittest.TestCase):
@@ -25,7 +21,7 @@ class CustomModInjectionCase(unittest.TestCase):
         self.manager = MagicMock()
         self.injector = self.manager.injector
         self.injector.mods_dir = self.root / "mods"
-        self.injector.overlay_manager.mk_run_overlay.return_value = 0
+        self.injector._apply.return_value = 0
 
         state = SimpleNamespace(
             locked_champ_id=103,
@@ -51,35 +47,32 @@ class CustomModInjectionCase(unittest.TestCase):
 
     def inject(self, custom_mod, **kwargs):
         self.trigger._inject_custom_mod(custom_mod, **kwargs)
-        self.manager.start_patcher_in_background.assert_called_once()
-        self.manager.discard_early_patcher.assert_called_once()
 
 
-class CustomModInjectionStagingTests(CustomModInjectionCase):
-    """LTK Manager is brought up while the mods are prepared, and every way
-    out of a custom mod injection ends the countdown's staging"""
+class CustomModInjectionTests(CustomModInjectionCase):
+    """A custom mod injection applies its mods only when it has them all"""
 
-    def test_a_missing_carrier_archive_ends_the_staging(self):
+    def test_a_missing_carrier_archive_applies_nothing(self):
         self.injector._resolve_zip.return_value = None
         self.inject(self.custom_mod(self.root / "Mod"), base_skin_name="skin_103001")
-        self.injector.overlay_manager.mk_run_overlay.assert_not_called()
+        self.injector._apply.assert_not_called()
 
-    def test_a_missing_mod_source_ends_the_staging(self):
+    def test_a_missing_mod_source_applies_nothing(self):
         self.inject(self.custom_mod(self.root / "deleted"))
-        self.injector.overlay_manager.mk_run_overlay.assert_not_called()
+        self.injector._apply.assert_not_called()
 
-    def test_nothing_to_inject_ends_the_staging(self):
+    def test_nothing_to_inject_applies_nothing(self):
         self.inject({"skin_id": 103001})
-        self.injector.overlay_manager.mk_run_overlay.assert_not_called()
+        self.injector._apply.assert_not_called()
 
-    def test_an_error_ends_the_staging(self):
+    def test_an_error_applies_nothing(self):
         mod_source = self.root / "Mod"
         mod_source.mkdir()
         with patch("injection.mods.mod_source.link_or_extract", side_effect=OSError("locked")):
             self.inject(self.custom_mod(mod_source))
-        self.injector.overlay_manager.mk_run_overlay.assert_not_called()
+        self.injector._apply.assert_not_called()
 
-    def test_a_completed_injection_ends_the_staging(self):
+    def test_a_prepared_injection_is_applied(self):
         mod_source = self.root / "Mod"
         mod_source.mkdir()
 
@@ -91,7 +84,7 @@ class CustomModInjectionStagingTests(CustomModInjectionCase):
                 patch("utils.core.historic.write_historic_entry"), \
                 patch("utils.core.historic.write_historic_target"):
             self.inject(self.custom_mod(mod_source))
-        self.injector.overlay_manager.mk_run_overlay.assert_called_once()
+        self.injector._apply.assert_called_once()
 
 
 class CustomModBaseSkinTests(CustomModInjectionCase):
@@ -129,7 +122,20 @@ class CustomModBaseSkinTests(CustomModInjectionCase):
                         base_skin_name="skin_103001")
 
         self.assertEqual(self.events, ["force 103000", "link carrier", "link Font"])
-        self.injector.overlay_manager.mk_run_overlay.assert_called_once()
+        self.injector._apply.assert_called_once()
+
+    def test_the_custom_mod_goes_before_its_carrier(self):
+        """The build places the first first: the files both change are the
+        custom mod's (as in the selection built ahead)"""
+        (self.root / "Mod").mkdir()
+        with patch("injection.mods.mod_source.link_or_extract", side_effect=self.link), \
+                patch("utils.core.mod_historic.write_historic_mod"), \
+                patch("utils.core.historic.write_historic_entry"), \
+                patch("utils.core.historic.write_historic_target"):
+            self.inject(self.custom_mod(self.root / "Mod"), base_skin_name="skin_103001")
+        names = self.injector._apply.call_args.args[0]
+        self.assertEqual(names[:2], ["Mod", "103001"])
+        self.assertEqual(names[2:], ["Font"])
 
     def test_a_missing_carrier_forces_nothing(self):
         self.injector._resolve_zip.return_value = None
@@ -147,15 +153,14 @@ class CustomModBaseSkinTests(CustomModInjectionCase):
 
 
 class SavedModInjectionTests(CustomModInjectionCase):
-    """A saved mod LTK Manager holds (a category's) goes into the injection
-    as its LTK reference, with nothing linked into the mods folder; a custom
-    skin is always linked from its file"""
+    """Saved mods are Rose's files, linked into the injection's mods folder"""
 
-    def test_a_font_ltk_manager_holds_goes_as_its_reference_beside_the_custom_skin(self):
+    def test_a_saved_font_is_linked_beside_the_custom_skin(self):
         custom = self.root / "Mod"
         custom.mkdir()
-        font_facts = ModFacts(ships_language_table=True)
-        self.trigger.state.selected_font_mod = {"mod_name": "Font", "source": LtkEntry(FONT_ID, font_facts)}
+        font = self.root / "Font.fantome"
+        font.write_bytes(b"PK\x05\x06" + bytes(18))
+        self.trigger.state.selected_font_mod = {"mod_name": "Font", "source": RoseFile.at(font)}
         linked = []
 
         def link(source, dest, cache_dir=None):
@@ -163,17 +168,13 @@ class SavedModInjectionTests(CustomModInjectionCase):
             dest.mkdir(parents=True)
 
         with patch("injection.mods.mod_source.link_or_extract", side_effect=link), \
-                patch("threads.handlers.injection_trigger.build_loading_name", return_value=None) as loading_name, \
                 patch("utils.core.mod_historic.write_historic_mod"), \
                 patch("utils.core.historic.write_historic_entry"), \
                 patch("utils.core.historic.write_historic_target"):
             self.inject(self.custom_mod(custom))
 
-        names = self.injector.overlay_manager.mk_run_overlay.call_args.args[0]
-        self.assertEqual(names, ["Mod", ltk_ref(FONT_ID)])
-        self.assertEqual(linked, ["Mod"])
-        self.assertEqual(loading_name.call_args.args[2], self.injector.mods_dir / "Mod")
-        self.assertEqual(loading_name.call_args.kwargs["other_mods"], [font_facts])
+        self.assertEqual(self.injector._apply.call_args.args[0], ["Mod", "Font"])
+        self.assertEqual(linked, ["Mod", "Font.fantome"])
 
     def saved_custom_mod(self, historic="skins/103000/Mod.fantome", copy="Mod.fantome"):
         """The custom skin the last game saved for Ahri (*historic*), as the

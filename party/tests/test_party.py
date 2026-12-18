@@ -14,7 +14,7 @@ from party.core.party_manager import PartyManager
 from party.discovery import custom_mods
 from party.discovery.skin_collector import PartySkinData, SkinCollector
 from party.integration.injection_hook import PartyInjectionHook
-from injection.mods.mod_facts import compute_mod_facts
+from injection.mods.mod_facts import compute_mod_hashes
 from injection.mods.mod_files import ModFiles
 from party.protocol.token_codec import PartyToken, create_token
 
@@ -220,9 +220,9 @@ class CustomModsTests(unittest.TestCase):
         by content would read all of it (3.5 GB for a voiceover pack)"""
         archive = self.mods_root / "skins" / "103000" / "Renamed Ahri.zip"
         self._make_archive(archive)
-        self.save_mod("Original Ahri", folderHash=compute_mod_facts(archive)[1])
+        self.save_mod("Original Ahri", folderHash=compute_mod_hashes(archive)[0])
 
-        with patch("injection.mods.manifest.compute_mod_facts", wraps=compute_mod_facts) as read_whole_mod:
+        with patch("injection.mods.manifest.compute_mod_hashes", wraps=compute_mod_hashes) as read_whole_mod:
             polls = [self.our_pick("skins/103000/Renamed Ahri.zip") for _ in range(3)]
 
         read_whole_mod.assert_not_called()
@@ -231,7 +231,7 @@ class CustomModsTests(unittest.TestCase):
     def test_a_renamed_pending_pick_saved_as_its_folder_shares_its_archive(self):
         archive = self.mods_root / "skins" / "103000" / "Renamed Ahri.fantome"
         self._make_archive(archive)
-        self.save_mod("Original Ahri", folderHash=compute_mod_facts(archive)[1])
+        self.save_mod("Original Ahri", folderHash=compute_mod_hashes(archive)[0])
 
         state = self.our_pick("skins/103000/Renamed Ahri")
 
@@ -825,6 +825,58 @@ class InjectionHookTests(unittest.TestCase):
         # Missing chroma: the base skin is used, its archive linked as it is
         self.assertEqual(self._wad(name), b"skin")
 
+    def party_of(self, *skins):
+        manager = Mock(enabled=True)
+        manager.party_state.peers = {2: object()}
+        manager.get_party_skins.return_value = list(skins)
+        return PartyInjectionHook(manager, make_state())
+
+    def test_the_files_built_ahead_are_those_the_injection_links(self):
+        """The same files in the same order: the patch built ahead is the one
+        the threshold asks for, friends' skins included"""
+        from injection.core.backend import _packages, _packages_key
+
+        other_zip = self.root / "zips" / "22003.zip"
+        with zipfile.ZipFile(other_zip, "w") as archive:
+            archive.writestr("WAD/Ashe.wad.client", b"another skin")
+        mine = PartySkinData(1, "Me", 99, 99001, is_local=True)
+        friends = [PartySkinData(2, "B", 11, 11002), PartySkinData(3, "C", 22, 22003)]
+        hook = self.party_of(mine, *friends)
+        injector = self.injector()
+        injector._resolve_zip.side_effect = lambda zip_arg, chroma_id=None, **_: (
+            other_zip if zip_arg == "skin_22003" else self.skin_zip)
+
+        with self.assertNoLogs("party.integration.injection_hook", level="INFO"):
+            ahead = hook.party_packages(injector)
+        self.assertEqual(ahead, [self.skin_zip, other_zip])  # not our own skin
+
+        linked = _packages(self.mods_dir, hook.prepare_party_mods(injector))
+        self.assertEqual(len(linked), 2)
+        self.assertEqual(_packages_key(linked, 11), _packages_key(ahead, 11))
+
+    def test_a_friend_whose_skin_is_not_in_the_library_is_left_out_ahead(self):
+        hook = self.party_of(PartySkinData(2, "B", 11, 11002))
+        injector = self.injector()
+        injector._resolve_zip.side_effect = None
+        injector._resolve_zip.return_value = None
+        self.assertEqual(hook.party_packages(injector), [])
+
+    def test_nothing_is_built_ahead_without_a_party(self):
+        manager = Mock(enabled=True)
+        manager.party_state.peers = {}
+        self.assertEqual(PartyInjectionHook(manager, make_state()).party_packages(self.injector()), [])
+
+    def test_a_change_in_the_party_wakes_the_selection_built_ahead(self):
+        woken = []
+        manager = PartyManager.__new__(PartyManager)
+        manager._on_state_change = None
+        manager.party_state = object()
+        manager.state = SimpleNamespace(selection_listener=woken.append)
+        manager._notify_state_change()
+        self.assertEqual(woken, ["party"])
+        manager.state = SimpleNamespace(selection_listener=None)
+        manager._notify_state_change()  # no injection yet: nothing to wake
+
     def test_custom_mod_folder_is_used(self):
         mod = self.root / "mods" / "skins" / "11000" / "Custom Yi"
         (mod / "WAD").mkdir(parents=True)
@@ -876,8 +928,6 @@ class PartyOnlyInjectionTests(unittest.TestCase):
         manager.injector.inject_extra_mods.return_value = True
         manager.refresh_injection_threshold = Mock(return_value=0.0)
         manager.injection_threshold = 0.0
-        manager.start_patcher_in_background = Mock()
-        manager.discard_early_patcher = Mock()
         return manager
 
     def test_party_skins_are_injected_without_our_skin(self):
@@ -890,8 +940,6 @@ class PartyOnlyInjectionTests(unittest.TestCase):
             callback = manager.injector.inject_extra_mods.call_args.args[0]
             self.assertEqual(callback(manager.injector), ["party_2"])
             prepare.assert_called_once()
-        manager.start_patcher_in_background.assert_called_once()
-        manager.discard_early_patcher.assert_called_once()
 
     def test_nothing_happens_without_party(self):
         manager = self.make_manager(None)

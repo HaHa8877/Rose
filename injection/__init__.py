@@ -15,9 +15,7 @@ from .config.config_manager import ConfigManager
 from .config.threshold_manager import ThresholdManager
 from .mods.mod_manager import ModManager
 from .mods.zip_resolver import ZipResolver
-from .overlay.cslol_manager import CslolOverlayManager
-from .overlay.process_manager import ProcessManager
-from .tools.tools_manager import ToolsManager
+from .core.backend import WadAlignBackend
 
 __all__ = [
     'InjectionManager',
@@ -27,8 +25,6 @@ __all__ = [
     'ThresholdManager',
     'ModManager',
     'ZipResolver',
-    'CslolOverlayManager',
-    'ProcessManager',
-    'ToolsManager',
+    'WadAlignBackend',
 ]
 

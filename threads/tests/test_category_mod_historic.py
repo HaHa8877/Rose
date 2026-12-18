@@ -7,10 +7,11 @@ from unittest.mock import MagicMock, patch
 
 from state import SharedState
 from threads.handlers.injection_trigger import InjectionTrigger
-from injection.mods.mod_source import LtkEntry, RoseFile
+from injection.mods.mod_source import RoseFile
 from injection.mods.storage import ModStorageService
 from utils.core import mod_historic
 
+# The library id of a mod only LTK Manager held (Rose 1.5.10 and older)
 LTK_ID = "5e9b2219-f49f-4cf1-bc7e-774fb43e1349"
 
 
@@ -33,7 +34,7 @@ class CategoryModHistoricTests(unittest.TestCase):
         self.state.selected_other_mods = []
         self.manager = MagicMock()
         self.manager.injector.mods_dir = self.root / 'injection' / 'mods'
-        self.manager.injector.overlay_manager.mk_run_overlay.return_value = 0
+        self.manager.injector._apply.return_value = 0
         self.trigger = InjectionTrigger(MagicMock(), self.state, self.manager)
         self.trigger._force_base_skin = MagicMock()
         self.storage = ModStorageService(self.root / 'library')
@@ -57,14 +58,14 @@ class CategoryModHistoricTests(unittest.TestCase):
     def link(self, source, dest, cache_dir=None):
         dest.mkdir(parents=True, exist_ok=True)
 
-    def test_saved_category_mod_reaches_overlay_without_opening_selector(self):
+    def test_saved_category_mod_reaches_the_injection_without_opening_selector(self):
         with patch('injection.mods.mod_source.link_or_extract', side_effect=self.link):
             self.trigger.trigger_injection('skin_1000', ticker_id=1)
         self.assertTrue(self.state.selected_other_mods, 'saved category selection was not restored')
         self.assertEqual(self.state.selected_other_mods[0]['relative_path'], 'vfx/Saved VFX')
-        overlay = self.manager.injector.overlay_manager.mk_run_overlay
-        overlay.assert_called_once()
-        self.assertIn('Saved VFX', overlay.call_args.args[0])
+        apply = self.manager.injector._apply
+        apply.assert_called_once()
+        self.assertIn('Saved VFX', apply.call_args.args[0])
 
     def test_a_history_listing_a_mod_under_two_categories_selects_it_once(self):
         """Before #379 each category write also listed its paths under "others"."""
@@ -73,13 +74,8 @@ class CategoryModHistoricTests(unittest.TestCase):
                 patch('injection.mods.mod_source.link_or_extract', side_effect=self.link):
             self.trigger.trigger_injection('skin_1000', ticker_id=1)
         self.assertEqual([m['relative_path'] for m in self.state.selected_other_mods], ['vfx/Saved VFX'])
-        names = self.manager.injector.overlay_manager.mk_run_overlay.call_args.args[0]
+        names = self.manager.injector._apply.call_args.args[0]
         self.assertEqual(names.count('Saved VFX'), 1)
-
-    def test_the_countdown_plan_includes_saved_category_mods(self):
-        """The staging plan read a key load_mod_historic never returns ("other")."""
-        planned = self.trigger._planned_other_mods()
-        self.assertEqual([m['relative_path'] for m in planned], ['vfx/Saved VFX'])
 
     def test_current_selection_wins_over_saved_category_mod(self):
         current = self.storage.mods_root / 'vfx' / 'Current VFX'
@@ -89,23 +85,24 @@ class CategoryModHistoricTests(unittest.TestCase):
         }]
         with patch('injection.mods.mod_source.link_or_extract', side_effect=self.link):
             self.trigger.trigger_injection('skin_1000', ticker_id=1)
-        names = self.manager.injector.overlay_manager.mk_run_overlay.call_args.args[0]
+        names = self.manager.injector._apply.call_args.args[0]
         self.assertIn('Current VFX', names)
         self.assertNotIn('Saved VFX', names)
 
-    def test_a_picked_mod_ltk_manager_lost_since_is_dropped_not_injected(self):
-        """The pick keeps the entry its mod had when it was picked: a sync marked it missing since"""
+    def test_a_picked_mod_deleted_since_is_dropped_not_injected(self):
+        """The pick keeps the source its mod had when it was picked: its file is gone since"""
         (self.storage.mods_root / 'maps' / self.storage.CATEGORY_METADATA).write_text(json.dumps({
-            'mods': {'Rift': {'name': 'Rift', 'path': 'Rift', 'ltkId': LTK_ID, 'missing': True}},
+            'mods': {'Rift': {'name': 'Rift', 'path': 'Rift'}},
         }), encoding='utf-8')
         self.state.selected_map_mod = {
-            'mod_name': 'Rift', 'relative_path': 'maps/Rift.fantome', 'source': LtkEntry(LTK_ID),
+            'mod_name': 'Rift', 'relative_path': 'maps/Rift.fantome',
+            'source': RoseFile(self.storage.mods_root / 'maps' / 'Rift.fantome', 'Rift'),
         }
 
         with patch('utils.core.mod_historic.load_mod_historic', return_value={}):
             self.trigger.trigger_injection('skin_1000', ticker_id=1)
 
-        self.manager.injector.overlay_manager.mk_run_overlay.assert_not_called()
+        self.manager.injector._apply.assert_not_called()
         self.assertIsNone(self.state.selected_map_mod)
 
 
@@ -120,7 +117,7 @@ class CategoryHistoricRoundtripTests(unittest.TestCase):
         self.state.selected_other_mods = []
         self.manager = MagicMock()
         self.manager.injector.mods_dir = self.root / 'injection' / 'mods'
-        self.manager.injector.overlay_manager.mk_run_overlay.return_value = 0
+        self.manager.injector._apply.return_value = 0
         self.trigger = InjectionTrigger(MagicMock(), self.state, self.manager)
         for target, kwargs in (
             ('utils.core.mod_historic._mod_historic_file_path', {'return_value': self.history}),
@@ -147,7 +144,7 @@ class CategoryHistoricRoundtripTests(unittest.TestCase):
     def restore(self):
         self.state.last_hover_written = False
         self.state.selected_other_mods = []
-        self.manager.injector.overlay_manager.mk_run_overlay.reset_mock()
+        self.manager.injector._apply.reset_mock()
         self.trigger.trigger_injection('skin_1000', ticker_id=1)
         return [mod['relative_path'] for mod in self.state.selected_other_mods]
 
@@ -158,7 +155,7 @@ class CategoryHistoricRoundtripTests(unittest.TestCase):
         self.assertEqual(self.restore(), [valid])
         self.assertEqual(json.loads(self.history.read_text()), {'vfx': [valid]})
         self.assertEqual(self.restore(), [valid])
-        self.assertEqual(self.manager.injector.overlay_manager.mk_run_overlay.call_args.args[0], ['Saved VFX'])
+        self.assertEqual(self.manager.injector._apply.call_args.args[0], ['Saved VFX'])
         self.assertEqual(json.loads(self.history.read_text()), {'vfx': [valid]})
 
     def test_mixed_categories_keep_their_keys_after_pruning_and_restore(self):
@@ -170,7 +167,7 @@ class CategoryHistoricRoundtripTests(unittest.TestCase):
         self.assertCountEqual(self.restore(), [vfx, ui])
         self.assertEqual(json.loads(self.history.read_text()), {'vfx': [vfx], 'ui': [ui]})
         self.assertCountEqual(self.restore(), [vfx, ui])
-        self.assertEqual(len(self.manager.injector.overlay_manager.mk_run_overlay.call_args.args[0]), 2)
+        self.assertEqual(len(self.manager.injector._apply.call_args.args[0]), 2)
 
     def test_all_missing_categories_are_cleared(self):
         mod_historic.write_historic_mod('vfx', ['vfx/Missing VFX'])
@@ -178,10 +175,10 @@ class CategoryHistoricRoundtripTests(unittest.TestCase):
         self.assertEqual(self.restore(), [])
         self.assertEqual(json.loads(self.history.read_text()), {})
         self.assertEqual(self.restore(), [])
-        self.manager.injector.overlay_manager.mk_run_overlay.assert_not_called()
+        self.manager.injector._apply.assert_not_called()
 
-    def test_a_saved_mod_still_named_by_the_zip_rose_kept_is_selected(self):
-        """A selection the migration could not rename names the .zip Rose kept of the mod"""
+    def test_a_saved_mod_stored_as_a_zip_is_selected(self):
+        """An older Rose's manifest entry (its LTK Manager id) is read as Rose's own mod"""
         maps = self.storage.mods_root / 'maps'
         (maps / self.storage.CATEGORY_METADATA).write_text(json.dumps({
             'mods': {'Rift': {'name': 'Rift', 'path': 'Rift', 'ltkId': LTK_ID}},
@@ -190,14 +187,24 @@ class CategoryHistoricRoundtripTests(unittest.TestCase):
 
         selected = self.trigger._find_saved_mod(self.storage, 'maps', 'maps/Rift.zip')
 
-        self.assertEqual((selected['source'], selected['relative_path']), (LtkEntry(LTK_ID), 'maps/Rift.fantome'))
+        self.assertEqual((selected['source'], selected['relative_path']),
+                         (RoseFile(maps / 'Rift.zip', 'Rift'), 'maps/Rift.zip'))
         self.assertIsNone(self.trigger._find_saved_mod(self.storage, 'fonts', 'maps/Rift.zip'))
 
-    def test_the_cleanup_after_a_game_keeps_a_saved_mod_ltk_manager_holds(self):
-        """Its archive is no longer in Rose: a file check took it for deleted"""
+    def test_a_saved_mod_only_ltk_manager_held_is_not_found(self):
+        """Rose 1.5.10 and older kept no file of it: the user adds it again"""
         (self.storage.mods_root / 'maps' / self.storage.CATEGORY_METADATA).write_text(json.dumps({
             'mods': {'Rift': {'name': 'Rift', 'path': 'Rift', 'ltkId': LTK_ID}},
         }), encoding='utf-8')
+
+        self.assertIsNone(self.trigger._find_saved_mod(self.storage, 'maps', 'maps/Rift.fantome'))
+
+    def test_the_cleanup_after_a_game_keeps_the_saved_mods_still_there(self):
+        maps = self.storage.mods_root / 'maps'
+        (maps / self.storage.CATEGORY_METADATA).write_text(json.dumps({
+            'mods': {'Rift': {'name': 'Rift', 'path': 'Rift'}},
+        }), encoding='utf-8')
+        (maps / 'Rift.fantome').write_bytes(b'PK\x05\x06' + bytes(18))
         mod_historic.write_historic_mod('map', 'maps/Rift.fantome')
         mod_historic.write_historic_mod('font', 'fonts/Deleted.fantome')
         self.trigger._force_base_skin = MagicMock()

@@ -36,7 +36,25 @@
   let pendingSelectionRequest = null;
   let currentSkinMods = [];
   let activeTab = "skins"; // Current active tab: "skins", "maps", "fonts", "announcers", "others"
-  let selectedMapId = null;
+  // One map mod is selected per map: {the map's id: the mod's id}
+  let selectedMapIds = {};
+  const DEFAULT_GAME_MAP = 11; // Summoner's Rift: a map mod Rose knows no map of
+
+  function gameMapOf(map) {
+    return Number.isFinite(Number(map?.map)) && Number(map.map) > 0 ? Number(map.map) : DEFAULT_GAME_MAP;
+  }
+
+  // The map of the game being set up (the lobby's, from Rose's phase changes):
+  // the Maps tab shows that map's mods and that map's pick, no other map's
+  let currentGameMap = DEFAULT_GAME_MAP;
+
+  function mapsOfThisGame(mapsList) {
+    return (Array.isArray(mapsList) ? mapsList : []).filter((map) => gameMapOf(map) === currentGameMap);
+  }
+
+  function selectedMapIdOfThisGame() {
+    return selectedMapIds[currentGameMap] || null;
+  }
   let selectedFontId = null;
   let selectedAnnouncerId = null;
   let hideEmptyCategories = false;
@@ -111,10 +129,36 @@
     currentSkinMods = [];
   }
 
+  // From the injection threshold to the game: Rose took the selection and
+  // writes it, a change would not be applied. The button and the open wheel
+  // are greyed out and take no click (Rose tells when it begins)
+  let modsLocked = false;
+
+  function setModsLocked(locked) {
+    modsLocked = Boolean(locked);
+    if (button) button.classList.toggle("rose-mods-locked", modsLocked);
+    if (panel) panel.classList.toggle("rose-mods-locked", modsLocked);
+  }
+
   function handlePhaseChange(data) {
     const phase = String(data?.phase || "");
     const previousPhase = currentPhase;
     currentPhase = phase;
+    if (phase !== previousPhase) {
+      setModsLocked(false);  // another champion select, or none
+    }
+
+    // The lobby's map: a map mod of another map is neither listed nor counted
+    const gameMap = Number(data?.mapId);
+    const nextGameMap = Number.isFinite(gameMap) && gameMap > 0 ? gameMap : DEFAULT_GAME_MAP;
+    if (nextGameMap !== currentGameMap) {
+      currentGameMap = nextGameMap;
+      refreshSummaryValues();
+      applyVisibleCategoryState();
+      if (isOpen && rightPaneMode === "picker" && activeTab === "maps") {
+        updateMapsEntries(lastMapsList);
+      }
+    }
 
     if (
       phase === "ChampSelect" &&
@@ -122,6 +166,14 @@
       previousPhase !== "ChampSelect"
     ) {
       resetCustomSkinSessionState();
+      // What is selected, as Rose has it now: a mod added, refreshed or
+      // deleted since the wheel last asked is counted before it is opened
+      requestMaps();
+      requestFonts();
+      requestAnnouncers();
+      for (const tab of OTHER_CATEGORY_TABS) {
+        requestCategoryMods(tab.id);
+      }
     } else if (
       phase !== "ChampSelect" &&
       previousPhase === "ChampSelect"
@@ -243,7 +295,8 @@
       return visibleNameForId(currentSkinMods, selectedModId, ["relativePath", "modName"]);
     }
     if (tabId === "maps") {
-      return selectedMapId ? visibleNameForId(lastMapsList, selectedMapId, ["id", "name"]) : "None";
+      const picked = selectedMapIdOfThisGame();
+      return picked ? visibleNameForId(lastMapsList, picked, ["id", "name"]) : "None";
     }
     if (tabId === "fonts") {
       return selectedFontId ? visibleNameForId(lastFontsList, selectedFontId, ["id", "name"]) : "None";
@@ -293,23 +346,29 @@
     return cleanModName(wanted) || wanted;
   }
 
-  // A category's mod LTK Manager lost (missing) is listed greyed, so the user
-  // adds it again or deletes it, and is never picked: no click, never auto-selected
+  // A mod that cannot be picked is listed greyed and says why, with no click
+  // and never auto-selected: one whose stored file is gone (missing: the user
+  // adds it again or deletes it), and one prepared for another game version
+  // (needsRefresh: the user refreshes it in Rose's settings, outside champ select)
+  function cannotBePicked(mod) {
+    return Boolean(mod?.missing || mod?.needsRefresh);
+  }
+
   function bindPick(listItem, nameRow, mod, pick) {
-    if (!mod?.missing) {
+    if (!cannotBePicked(mod)) {
       listItem.addEventListener("click", pick);
       return;
     }
     listItem.classList.add("mod-missing");
     const note = document.createElement("div");
     note.className = "mod-missing-note";
-    note.textContent = tr("Missing - add it again");
+    note.textContent = mod.missing ? tr("Missing - add it again") : tr("Needs a refresh - see Settings");
     nameRow.appendChild(note);
   }
 
   function historicEntry(list, relativePath, relativePathOf = (mod) => mod?.id) {
     const wanted = String(relativePath || "").replace(/\\/g, "/");
-    return (list || []).find((mod) => !mod?.missing && String(relativePathOf(mod) || "").replace(/\\/g, "/") === wanted);
+    return (list || []).find((mod) => !cannotBePicked(mod) && String(relativePathOf(mod) || "").replace(/\\/g, "/") === wanted);
   }
 
   function historicModToAutoSelect(mods, historicMod, liveSkinId) {
@@ -338,7 +397,7 @@
 
   function tabHasInstalledMods(tabId) {
     if (tabId === "skins") return true;
-    if (tabId === "maps") return Array.isArray(lastMapsList) && lastMapsList.length > 0;
+    if (tabId === "maps") return mapsOfThisGame(lastMapsList).length > 0;
     if (tabId === "fonts") return Array.isArray(lastFontsList) && lastFontsList.length > 0;
     if (tabId === "announcers") return Array.isArray(lastAnnouncersList) && lastAnnouncersList.length > 0;
 
@@ -661,6 +720,22 @@
       border-bottom: 1px solid #3c3c41;
       margin-bottom: 10px;
       flex-shrink: 0;
+    }
+
+    /* From the injection threshold to the game: greyed out, nothing is picked */
+    .${PANEL_CLASS}.rose-mods-locked .rose-custom-wheel-modal {
+      filter: grayscale(1);
+      opacity: 0.45;
+    }
+    .${PANEL_CLASS}.rose-mods-locked,
+    .${PANEL_CLASS}.rose-mods-locked * {
+      cursor: default !important;
+    }
+    .rose-custom-wheel-button.rose-mods-locked {
+      filter: grayscale(1);
+      opacity: 0.4;
+      pointer-events: none;
+      cursor: default;
     }
 
     .${PANEL_CLASS} .rose-wheel-right-title {
@@ -995,6 +1070,7 @@
     button.addEventListener("click", (event) => {
       event.stopPropagation();
       event.preventDefault();
+      if (modsLocked) return;
       isOpen ? closePanel() : openPanel();
     });
 
@@ -1104,140 +1180,39 @@
       scrollable.style.overflowY = "auto";
     }
 
-    // Create tab content containers
-    const modsContent = document.createElement("div");
-    modsContent.className = "tab-content active";
-    modsContent.dataset.tab = "skins";
-
-    const mapsContent = document.createElement("div");
-    mapsContent.className = "tab-content";
-    mapsContent.dataset.tab = "maps";
-
-    const fontsContent = document.createElement("div");
-    fontsContent.className = "tab-content";
-    fontsContent.dataset.tab = "fonts";
-
-    const announcersContent = document.createElement("div");
-    announcersContent.className = "tab-content";
-    announcersContent.dataset.tab = "announcers";
-
-    const otherContents = OTHER_CATEGORY_TABS.map((t) => {
+    // Each detached tab has the same loading message and vertical list.
+    const addTab = (id, loadingText) => {
       const content = document.createElement("div");
-      content.className = "tab-content";
-      content.dataset.tab = t.id;
-      return content;
-    });
+      content.className = id === "skins" ? "tab-content active" : "tab-content";
+      content.dataset.tab = id;
 
-    // Create ul lists for each tab
-    const modList = document.createElement("ul");
-    modList.style.listStyle = "none";
-    modList.style.margin = "0";
-    modList.style.padding = "0";
-    modList.style.display = "flex";
-    modList.style.flexDirection = "column";
-    modList.style.width = "100%";
-    modList.style.gap = "4px";
+      const loading = document.createElement("div");
+      loading.className = "mod-loading";
+      loading.textContent = loadingText;
+      loading.style.display = "none";
 
-    const mapsList = document.createElement("ul");
-    mapsList.style.listStyle = "none";
-    mapsList.style.margin = "0";
-    mapsList.style.padding = "0";
-    mapsList.style.display = "flex";
-    mapsList.style.flexDirection = "column";
-    mapsList.style.width = "100%";
-    mapsList.style.gap = "4px";
+      const list = document.createElement("ul");
+      list.style.listStyle = "none";
+      list.style.margin = "0";
+      list.style.padding = "0";
+      list.style.display = "flex";
+      list.style.flexDirection = "column";
+      list.style.width = "100%";
+      list.style.gap = "4px";
 
-    const fontsList = document.createElement("ul");
-    fontsList.style.listStyle = "none";
-    fontsList.style.margin = "0";
-    fontsList.style.padding = "0";
-    fontsList.style.display = "flex";
-    fontsList.style.flexDirection = "column";
-    fontsList.style.width = "100%";
-    fontsList.style.gap = "4px";
-
-    const announcersList = document.createElement("ul");
-    announcersList.style.listStyle = "none";
-    announcersList.style.margin = "0";
-    announcersList.style.padding = "0";
-    announcersList.style.display = "flex";
-    announcersList.style.flexDirection = "column";
-    announcersList.style.width = "100%";
-    announcersList.style.gap = "4px";
-
-    const createSimpleList = () => {
-      const ul = document.createElement("ul");
-      ul.style.listStyle = "none";
-      ul.style.margin = "0";
-      ul.style.padding = "0";
-      ul.style.display = "flex";
-      ul.style.flexDirection = "column";
-      ul.style.width = "100%";
-      ul.style.gap = "4px";
-      return ul;
+      content.appendChild(loading);
+      content.appendChild(list);
+      scrollable.appendChild(content);
+      return { content, loading, list };
     };
 
-    const otherLists = OTHER_CATEGORY_TABS.reduce((acc, t) => {
-      acc[t.id] = createSimpleList();
-      return acc;
-    }, {});
-
-    // Loading elements for each tab
-    const modsLoading = document.createElement("div");
-    modsLoading.className = "mod-loading";
-    modsLoading.textContent = tr("Waiting for mods…");
-    modsLoading.style.display = "none";
-
-    const mapsLoading = document.createElement("div");
-    mapsLoading.className = "mod-loading";
-    mapsLoading.textContent = tr("Loading maps…");
-    mapsLoading.style.display = "none";
-
-    const fontsLoading = document.createElement("div");
-    fontsLoading.className = "mod-loading";
-    fontsLoading.textContent = tr("Loading fonts…");
-    fontsLoading.style.display = "none";
-
-    const announcersLoading = document.createElement("div");
-    announcersLoading.className = "mod-loading";
-    announcersLoading.textContent = tr("Loading announcers…");
-    announcersLoading.style.display = "none";
-
-    const otherLoadingEls = OTHER_CATEGORY_TABS.reduce((acc, t) => {
-      const el = document.createElement("div");
-      el.className = "mod-loading";
-      el.textContent = tr("Loading {category}…", { category: categoryInSentence(t.label) });
-      el.style.display = "none";
-      acc[t.id] = el;
-      return acc;
-    }, {});
-
-    // Assemble mods content
-    modsContent.appendChild(modsLoading);
-    modsContent.appendChild(modList);
-
-    // Assemble other tabs content
-    mapsContent.appendChild(mapsLoading);
-    mapsContent.appendChild(mapsList);
-
-    fontsContent.appendChild(fontsLoading);
-    fontsContent.appendChild(fontsList);
-
-    announcersContent.appendChild(announcersLoading);
-    announcersContent.appendChild(announcersList);
-
-    otherContents.forEach((content) => {
-      const tabId = content.dataset.tab;
-      content.appendChild(otherLoadingEls[tabId]);
-      content.appendChild(otherLists[tabId]);
-    });
-
-    // Add tab content to scrollable (tabs stay fixed outside)
-    scrollable.appendChild(modsContent);
-    scrollable.appendChild(mapsContent);
-    scrollable.appendChild(fontsContent);
-    scrollable.appendChild(announcersContent);
-    otherContents.forEach((content) => scrollable.appendChild(content));
+    const modsTab = addTab("skins", tr("Waiting for mods…"));
+    const mapsTab = addTab("maps", tr("Loading maps…"));
+    const fontsTab = addTab("fonts", tr("Loading fonts…"));
+    const announcersTab = addTab("announcers", tr("Loading announcers…"));
+    const otherTabs = OTHER_CATEGORY_TABS.map(({ id, label }) =>
+      addTab(id, tr("Loading {category}…", { category: categoryInSentence(label) }))
+    );
 
     // Header + Summary + Picker (Summary rows contain the category buttons on the left)
     const rightHeader = document.createElement("div");
@@ -1246,6 +1221,15 @@
     const rightTitle = document.createElement("div");
     rightTitle.className = "rose-wheel-right-title";
     rightTitle.textContent = tr("Custom Mods");
+
+    // A click in the wheel does nothing while the mods are locked: stopped
+    // here, before anything in it hears it
+    panel.addEventListener("click", (event) => {
+      if (modsLocked) {
+        event.stopPropagation();
+        event.preventDefault();
+      }
+    }, true);
 
     const headerButtons = document.createElement("div");
     headerButtons.style.display = "flex";
@@ -1365,25 +1349,26 @@
       }
     }, 100);
 
-    // Store references
-    panel._modList = modList;
-    panel._mapsList = mapsList;
-    panel._fontsList = fontsList;
-    panel._announcersList = announcersList;
-    OTHER_CATEGORY_TABS.forEach((t) => {
-      panel[`_${t.id}List`] = otherLists[t.id];
-      panel[`_${t.id}Loading`] = otherLoadingEls[t.id];
-      panel[`_${t.id}Content`] = otherContents.find((c) => c.dataset.tab === t.id);
-    });
-    panel._modsLoading = modsLoading;
-    panel._mapsLoading = mapsLoading;
-    panel._fontsLoading = fontsLoading;
-    panel._announcersLoading = announcersLoading;
-    panel._modsContent = modsContent;
-    panel._mapsContent = mapsContent;
-    panel._fontsContent = fontsContent;
-    panel._announcersContent = announcersContent;
-    panel._loadingEl = modsLoading; // Keep for backward compatibility
+    // Keep the existing panel references, including the legacy loading alias.
+    panel._modList = modsTab.list;
+    panel._mapsList = mapsTab.list;
+    panel._fontsList = fontsTab.list;
+    panel._announcersList = announcersTab.list;
+    for (const { content, loading, list } of otherTabs) {
+      const id = content.dataset.tab;
+      panel[`_${id}List`] = list;
+      panel[`_${id}Loading`] = loading;
+      panel[`_${id}Content`] = content;
+    }
+    panel._modsLoading = modsTab.loading;
+    panel._mapsLoading = mapsTab.loading;
+    panel._fontsLoading = fontsTab.loading;
+    panel._announcersLoading = announcersTab.loading;
+    panel._modsContent = modsTab.content;
+    panel._mapsContent = mapsTab.content;
+    panel._fontsContent = fontsTab.content;
+    panel._announcersContent = announcersTab.content;
+    panel._loadingEl = modsTab.loading;
 
     // Width is now stable (CSS-controlled); no dynamic calculation needed.
     panel._calculateWidth = null;
@@ -1405,29 +1390,22 @@
       return;
     }
 
-    const rect = buttonElement.getBoundingClientRect();
-    let flyoutRect = flyoutFrame.getBoundingClientRect();
-
-    if (flyoutRect.width === 0) {
-      // Try to get width from the modal element
+    let { width, height } = flyoutFrame.getBoundingClientRect();
+    if (width === 0) {
       const modal = flyoutFrame.querySelector(".chroma-modal");
-      if (modal) {
-        const modalRect = modal.getBoundingClientRect();
-        if (modalRect.width > 0) {
-          flyoutRect = { width: modalRect.width, height: flyoutRect.height || 400 };
-        } else {
-          // Fallback: use button width + estimated padding
-          flyoutRect = { width: rect.width + 32, height: 400 };
-        }
+      const modalWidth = modal?.getBoundingClientRect().width;
+      if (modalWidth > 0) {
+        width = modalWidth;
+        height = height || 400;
       } else {
-        // Fallback: use button width + estimated padding
-        flyoutRect = { width: rect.width + 32, height: 400 };
+        width = buttonElement.getBoundingClientRect().width + 32;
+        height = 400;
       }
     }
 
-    // Center panel in the middle of the screen
-    const centerX = (window.innerWidth - flyoutRect.width) / 2;
-    const centerY = (window.innerHeight - flyoutRect.height) / 2;
+    // The button is only needed as a width fallback, not to center the panel.
+    const centerX = (window.innerWidth - width) / 2;
+    const centerY = (window.innerHeight - height) / 2;
 
     flyoutFrame.style.position = "fixed";
     flyoutFrame.style.overflow = "visible";
@@ -1540,12 +1518,13 @@
       modName.textContent = visibleModName(mod);
       modNameRow.appendChild(modName);
 
-      const isSelected = (
+      const isSelected = !cannotBePicked(mod) && (
         (selectedModId === modId && isSelectedModForSkin(currentSkinId)) ||
         (previousSelectedModId === modId && Number(previousSelectedModSkinId) === Number(currentSkinId))
       );
 
       if (
+        !cannotBePicked(mod) &&
         previousSelectedModId === modId &&
         Number(previousSelectedModSkinId) === Number(currentSkinId) &&
         !isSelectedModForSkin(currentSkinId)
@@ -1557,7 +1536,7 @@
       if (isSelected) {
         listItem.classList.add("selected-row");
       }
-      listItem.addEventListener("click", () => {
+      bindPick(listItem, modNameRow, mod, () => {
         handleModSelect(modId, listItem, mod);
       });
 
@@ -1587,6 +1566,9 @@
 
     mapsListEl.innerHTML = "";
 
+    // Only the map mods of the map this game is on
+    mapsList = mapsOfThisGame(mapsList);
+
     if (!mapsList || mapsList.length === 0) {
       loadingEl.textContent = tr("No maps found");
       loadingEl.style.display = "block";
@@ -1605,17 +1587,15 @@
       noneName.className = "mod-name none-label";
       noneName.textContent = tr("None");
       noneRow.appendChild(noneName);
-      const nothingSelected = !selectedMapId;
+      const nothingSelected = !selectedMapIdOfThisGame();
       if (nothingSelected) { noneItem.classList.add("selected-row"); }
       noneItem.addEventListener("click", () => {
-        if (selectedMapId) {
-          const prevLi = mapsListEl.querySelector(`[data-map-id="${selectedMapId}"]`);
-          if (prevLi) {
-            prevLi.classList.remove("selected-row");
-          }
-          selectedMapId = null;
-          if (bridge) bridge.send({ type: "select-map", mapId: null });
+        // This map's pick goes; another map's stays for its own games
+        if (selectedMapIdOfThisGame()) {
+          delete selectedMapIds[currentGameMap];
+          if (bridge) bridge.send({ type: "select-map", mapId: null, gameMapId: currentGameMap });
         }
+        mapsListEl.querySelectorAll("li.selected-row").forEach((li) => li.classList.remove("selected-row"));
         noneItem.classList.add("selected-row");
         refreshSummaryValues(); refreshButtonBadgeFromSelections();
       });
@@ -1638,7 +1618,7 @@
 
       listItem.setAttribute("data-map-id", mapId);
 
-      if (selectedMapId === mapId) {
+      if (selectedMapIdOfThisGame() === mapId) {
         listItem.classList.add("selected-row");
       }
 
@@ -1911,25 +1891,25 @@
   }
 
   function handleMapSelect(mapId, listItem, mapData) {
-    if (selectedMapId === mapId) {
-      selectedMapId = null;
+    // One per map: picking another mod of the same map replaces that map's
+    const gameMap = gameMapOf(mapData);
+    const previous = selectedMapIds[gameMap];
+    if (previous === mapId) {
+      delete selectedMapIds[gameMap];
       listItem.classList.remove("selected-row");
-      if (bridge) bridge.send({ type: "select-map", mapId: null });
+      if (bridge) bridge.send({ type: "select-map", mapId: null, gameMapId: gameMap });
     } else {
-      if (selectedMapId) {
-        const prevLi = panel?._mapsList?.querySelector(
-          `[data-map-id="${selectedMapId}"]`
-        );
-        if (prevLi) {
-          prevLi.classList.remove("selected-row");
-        }
+      if (previous) {
+        panel?._mapsList?.querySelectorAll("li[data-map-id]").forEach((li) => {
+          if (li.getAttribute("data-map-id") === previous) li.classList.remove("selected-row");
+        });
       }
-      selectedMapId = mapId;
+      selectedMapIds[gameMap] = mapId;
       listItem.classList.add("selected-row");
       if (bridge) bridge.send({ type: "select-map", mapId, mapData });
     }
 
-    updateNoneRow(panel?._mapsList, !selectedMapId);
+    updateNoneRow(panel?._mapsList, !selectedMapIdOfThisGame());
     refreshSummaryValues();
     refreshButtonBadgeFromSelections();
   }
@@ -2396,7 +2376,7 @@
     let count = 0;
     // Skins are only meaningful after champ lock.
     if (championLocked && isSelectedModForSkin()) count += 1;
-    if (selectedMapId) count += 1;
+    if (selectedMapIdOfThisGame()) count += 1;
     if (selectedFontId) count += 1;
     if (selectedAnnouncerId) count += 1;
     // Sum the unique selections per category (UI / VO / Loading Screen / VFX / SFX / Others).
@@ -2591,18 +2571,20 @@
 
     const mapsList = Array.isArray(detail.maps) ? detail.maps : [];
     lastMapsList = mapsList;
-    selectedMapId = pruneSingleSelection(selectedMapId, mapsList);
-
-    const historicMod = detail.historicMod;
-    if (historicMod && !selectedMapId) {
-      const historicMap = historicEntry(mapsList, historicMod);
-
-      if (historicMap) {
-        // Use the same ID format as updateMapsEntries uses
-        const mapId = historicMap.id || historicMap.name || `map-${Date.now()}-${Math.random()}`;
-        selectedMapId = mapId;
-      }
+    // The game's map, as Rose knows it now (a wheel loaded after the lobby
+    // began heard no phase change of it)
+    const gameMapNow = Number(detail.gameMapId);
+    if (Number.isFinite(gameMapNow) && gameMapNow > 0) {
+      currentGameMap = gameMapNow;
     }
+    // Rose says which map mod is selected for each map (those it remembers
+    // from the last session included): {the map's id: the mod's id}
+    const selected = detail.selected && typeof detail.selected === "object" ? detail.selected : {};
+    selectedMapIds = {};
+    Object.entries(selected).forEach(([gameMap, modId]) => {
+      const kept = pruneSingleSelection(modId, mapsList);
+      if (kept) selectedMapIds[Number(gameMap)] = kept;
+    });
 
     refreshSummaryValues();
     refreshButtonBadgeFromSelections();
@@ -2610,23 +2592,6 @@
 
     if (isOpen && rightPaneMode === "picker" && activeTab === "maps") {
       updateMapsEntries(mapsList);
-    }
-
-    // After UI is updated, emit selection to backend if historic mod was found
-    if (historicMod && selectedMapId) {
-      const historicMap = mapsList.find(map => {
-        const mapId = map.id || map.name || `map-${Date.now()}-${Math.random()}`;
-        return mapId === selectedMapId;
-      });
-      if (historicMap) {
-        const li = panel?._mapsList?.querySelector(
-          `[data-map-id="${selectedMapId}"]`
-        );
-        if (li) {
-          li.classList.add("selected-row");
-        }
-        if (bridge) bridge.send({ type: "select-map", mapId: selectedMapId, mapData: historicMap });
-      }
     }
   }
 
@@ -2855,7 +2820,9 @@
     const isDeleted = (id) => Boolean(id) && normalizePathLike(id) === target;
 
     if (category === "maps") {
-      if (isDeleted(selectedMapId)) selectedMapId = null;
+      Object.keys(selectedMapIds).forEach((gameMap) => {
+        if (isDeleted(selectedMapIds[gameMap])) delete selectedMapIds[gameMap];
+      });
       requestMaps();
     } else if (category === "fonts") {
       if (isDeleted(selectedFontId)) selectedFontId = null;
@@ -3004,6 +2971,7 @@
         }
       });
       bridge.subscribe("champion-locked", (data) => handleChampionLocked({ detail: data }));
+      bridge.subscribe("custom-mods-locked", (data) => setModsLocked(data && data.locked));
       bridge.subscribe("custom-mod-state", (data) => {
         if (!data) return;
         if (!data.active) {

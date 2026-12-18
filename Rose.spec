@@ -32,49 +32,15 @@ else:
 if not Path('assets/diagnostics/Diagnose-Rose.ps1').is_file():
     raise RuntimeError("Startup diagnostic collector is missing from assets/diagnostics.")
 
-# Injection tools - separate binaries (.exe, .dll) from data files (.bat)
 import os
 
-# Binary files (executables and DLLs) - these go in binaries, not datas
-# The LTF bridge, built from native/ltf by scripts/build_ltf.py
-injection_binaries = [
-    'injection/tools/ltk_launcher.exe',
-    'injection/tools/LeagueToolFlop.dll',
-]
-# Data files (text files, etc.)
-injection_data_files = [
-    'injection/tools/hashes.game.txt',
-]
-# Verify and add injection binaries
+# Base list for PyInstaller binaries (no bundled injection tools are needed).
 binaries = []
-missing_binaries = []
-for tool in injection_binaries:
-    if Path(tool).exists():
-        binaries.append((tool, 'injection/tools'))
-    else:
-        missing_binaries.append(tool)
 
-if missing_binaries:
-    print(f"[WARNING] Missing injection binaries:")
-    for tool in missing_binaries:
-        print(f"  - {tool}")
-else:
-    print(f"[OK] All {len(injection_binaries)} injection binaries found")
-
-# Verify and add injection data files
-missing_data = []
-for tool in injection_data_files:
-    if Path(tool).exists():
-        datas += [(tool, 'injection/tools')]
-    else:
-        missing_data.append(tool)
-
-if missing_data:
-    print(f"[WARNING] Missing injection data files:")
-    for tool in missing_data:
-        print(f"  - {tool}")
-else:
-    print(f"[OK] All {len(injection_data_files)} injection data files found")
+# The Global.wad.client slots custom mods may borrow (scripts/build_host_slots.py)
+if not Path('injection/wadalign/host_slots.json').is_file():
+    raise RuntimeError("injection/wadalign/host_slots.json is missing: run scripts/build_host_slots.py.")
+datas += [('injection/wadalign/host_slots.json', 'injection/wadalign')]
 
 # Add mods_map.json
 if Path('injection/mods_map.json').exists():
@@ -152,6 +118,7 @@ hiddenimports = [
     'injection',
     'injection.classic',
     'injection.core',
+    'injection.core.backend',
     'injection.core.injector',
     'injection.core.manager',
     'injection.game',
@@ -163,23 +130,18 @@ hiddenimports = [
     'injection.mods',
     'injection.mods.mod_manager',
     'injection.mods.zip_resolver',
-    'injection.overlay',
-    'injection.overlay.overlay_manager',
-    'injection.overlay.process_manager',
-    'injection.tools',
-    'injection.tools.tools_manager',
-    'injection.loadingname',
-    'injection.loadingname.loading_name',
-    'injection.baseskin',
-    'injection.baseskin.audio',
-    'injection.baseskin.bnk',
-    'injection.baseskin.library',
-    'injection.baseskin.mesh',
-    'injection.baseskin.package',
-    'injection.baseskin.propbin',
-    'injection.baseskin.skin_sounds',
-    'injection.baseskin.steps',
-    'injection.baseskin.wad',
+    'injection.wadalign',
+    'injection.wadalign.bintree',
+    'injection.wadalign.build',
+    'injection.wadalign.gamedata',
+    'injection.wadalign.mods',
+    'injection.wadalign.objindex',
+    'injection.wadalign.patch',
+    'injection.wadalign.plans',
+    'injection.wadalign.propbin',
+    'injection.wadalign.wad',
+    'injection.wadalign.xxh3_align',
+    'yaml',
     'lcu',
     'lcu.core',
     'lcu.core.client',
@@ -252,8 +214,6 @@ hiddenimports = [
     'utils.download.repo_downloader',
     'utils.download.skin_downloader',
     'utils.download.smart_skin_downloader',
-    'utils.download.hashes_downloader',
-    'utils.download.hash_updater',
     'utils.integration',
     'utils.integration.tray_manager',
     'utils.integration.diagnostics_progress',
@@ -283,7 +243,7 @@ hiddenimports = [
     'launcher.core',
     'launcher.core.launcher',
     'launcher.sequences',
-    'launcher.sequences.hash_check_sequence',
+    'launcher.sequences.game_index_sequence',
     'launcher.sequences.skin_sync_sequence',
     'launcher.ui',
     'launcher.ui.update_dialog',
@@ -343,21 +303,11 @@ hiddenimports = [
     'psutil',
     'xxhash',  # .modpkg checksums
     'zstandard',  # .modpkg compression
+    'numpy',  # the injection solves the slots' checksums with it
+    'yaml',  # a mod's GameData edits
     
     # Top-level modules
     'config',
-    # 007: the skin library is imported lazily from the injection path, so PyInstaller cannot
-    # see it by scanning. Without these the packaged app has no catalogue and cannot download.
-    'skinlib',
-    'skinlib.cache',
-    'skinlib.catalog',
-    'skinlib.client',
-    'skinlib.downloader',
-    'skinlib.ensure',
-    'skinlib.source',
-    'skinlib.rows',
-    'skinlib.catalog_paths',
-    'ui.catalog_window',
 ]
 
 # Exclusions - modules we don't need (reduces size and build time)
@@ -374,7 +324,6 @@ excludes = [
     'torch',
     'torchvision',
     'cv2',
-    'numpy',
     'scipy',
     'mss',
     # Exclude heavy data science packages we don't use
@@ -426,7 +375,7 @@ excludes = [
 a = Analysis(
     ['main.py'],
     pathex=[str(Path.cwd())],  # Add current directory to Python path
-    binaries=binaries,  # Include injection tool executables
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

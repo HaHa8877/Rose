@@ -211,12 +211,18 @@ class UserInterface:
         self.skin_display_handler = None
     
     def _handle_dice_click_disabled(self):
-        """Ignored: this build ships without the random-skin feature."""
-        log.info("[UI] Random skin is disabled in this build, ignoring dice click")
-
+        """Handle dice button click in disabled state - start randomization"""
+        if self.randomization_handler.handle_dice_click_disabled(self.current_skin_id):
+            return
+        
+        # Need to force base skin first
+        lcu = self.skin_scraper.lcu if self.skin_scraper and hasattr(self.skin_scraper, 'lcu') else None
+        if lcu:
+            self.randomization_handler.force_base_skin_and_randomize(lcu)
+    
     def _handle_dice_click_enabled(self):
-        """Ignored: this build ships without the random-skin feature."""
-        log.info("[UI] Random skin is disabled in this build, ignoring dice click")
+        """Handle dice button click in enabled state - cancel randomization"""
+        self.randomization_handler.handle_dice_click_enabled()
     
     def reset_skin_state(self):
         """Reset all skin-related state for new ChampSelect"""

@@ -54,7 +54,8 @@ def setup_arguments() -> argparse.Namespace:
     ap.add_argument("--download-skins", action="store_true", default=DEFAULT_DOWNLOAD_SKINS, 
                    help="Automatically download skins at startup")
     ap.add_argument("--no-download-skins", action="store_false", dest="download_skins", 
-                   help="Disable automatic skin downloading")
+                   help="Start without checking or downloading the skin library "
+                        "(the update check and the game index still run)")
     ap.add_argument("--force-update-skins", action="store_true", default=DEFAULT_FORCE_UPDATE_SKINS, 
                    help="Force update all skins (re-download existing ones)")
     ap.add_argument("--max-champions", type=int, default=None,
@@ -63,9 +64,6 @@ def setup_arguments() -> argparse.Namespace:
     # Testing arguments
     ap.add_argument("--test-download-fail", action="store_true", default=False,
                    help="Force skin download to fail (for testing error handling)")
-
-    ap.add_argument("--remove-ltk-mods", dest="uninstaller_removes_ltk_mods", action="store_true", default=False,
-                    help=argparse.SUPPRESS)
 
     # Log management arguments (none - retention managed by age in utils.logging)
 

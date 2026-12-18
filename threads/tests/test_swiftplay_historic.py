@@ -134,7 +134,7 @@ class SwiftplayHistoricTests(unittest.TestCase):
         self.assertFalse(self.handler._injection_triggered)
         self.assertEqual(self.handler.state.swiftplay_extracted_mods, [])
 
-    def test_partial_preparation_remembers_only_the_skin_sent_to_the_overlay(self):
+    def test_partial_preparation_remembers_only_the_skin_sent_to_the_injection(self):
         self.tracking.update({ANIVIA: 34062, 1: 1001})
         self.handler.injection_manager = MagicMock()
         injector = self.handler.injection_manager.injector
@@ -143,12 +143,12 @@ class SwiftplayHistoricTests(unittest.TestCase):
             archive.touch()
             injector._resolve_zip.side_effect = [archive, None]
             injector._link_archive.return_value = archive
-            injector._mk_run_overlay.return_value = 0
+            injector._apply.return_value = 0
 
             self.handler.trigger_swiftplay_injection()
-            self.handler.run_swiftplay_overlay()
+            self.handler.run_swiftplay_injection()
 
-        self.assertEqual(injector._mk_run_overlay.call_args.args[0], [archive.name])
+        self.assertEqual(injector._apply.call_args.args[0], [archive.name])
         self.mocks["write_historic_entry"].assert_called_once_with(ANIVIA, 34062)
 
     def test_returning_to_lobby_discards_preparation_even_without_a_search_state_update(self):
