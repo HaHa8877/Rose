@@ -42,6 +42,7 @@ class TrayManager:
         # A Quit or Restart clicked before its callback is set (Rose starting)
         self._pending_request = None
         self._pending_lock = threading.Lock()
+        self._maintenance = None
         self._diagnostics_lock = threading.Lock()
         self._diagnostics_thread = None
         self._diagnostics_dialog = None
@@ -325,11 +326,24 @@ class TrayManager:
             log.error(f"Failed to open logs folder: {e}")
             self._notify_diagnostics("Could not open the logs folder. Check folder permissions.")
 
+    def _on_maintenance(self, icon, item):
+        if self._stop_event.is_set():
+            return
+        try:
+            if self._maintenance is None:
+                from tools.rose_data.assistant import WindowHost
+                self._maintenance = WindowHost(get_user_data_dir(), self._stop_event, APP_VERSION)
+            self._maintenance.show()
+        except Exception as exc:
+            log.exception("Maintenance window failed")
+            icon.notify(str(exc), "Rose 名称管理")
+
     def _create_menu(self) -> pystray.Menu:
         """Create the context menu for the tray icon"""
         return pystray.Menu(
             pystray.MenuItem(f"Rose v{APP_VERSION}", None, enabled=False),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem("更新与名称管理", self._on_maintenance),
             pystray.MenuItem("Open Mods Folder", self._on_open_mods),
             pystray.MenuItem("Open Logs folder", self._on_open_logs),
             pystray.MenuItem(
@@ -380,6 +394,8 @@ class TrayManager:
     def stop(self):
         """Stop the system tray icon"""
         self._stop_event.set()
+        if self._maintenance is not None:
+            self._maintenance.join(TRAY_THREAD_JOIN_TIMEOUT_S)
         if self._diagnostics_dialog:
             self._diagnostics_dialog.close()
         if self._diagnostics_thread and self._diagnostics_thread.is_alive():

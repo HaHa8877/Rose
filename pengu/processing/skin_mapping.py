@@ -7,6 +7,8 @@ Handles loading and finding skin IDs by name
 
 import json
 import logging
+import threading
+from tools.rose_data import local_names
 from typing import Optional
 from pathlib import Path
 
@@ -29,8 +31,23 @@ class SkinMapping:
         self.skin_id_name_mapping: dict[int, str] = {}  # Normalized (lowercase) names for backward compatibility
         self.skin_id_original_name_mapping: dict[int, str] = {}  # Original names with proper case
         self.skin_mapping_loaded = False
-    
+        self._lock = threading.RLock()
+        self._loaded_key = None
+
+    def _key(self):
+        return getattr(self.shared_state, "current_language", None), local_names.generation()
+
     def load_mapping(self) -> bool:
+        with self._lock:
+            self.clear()
+            key = self._key()
+            if not self._load_mapping() or key != self._key():
+                self.clear()
+                return False
+            self._loaded_key = key
+            return True
+
+    def _load_mapping(self) -> bool:
         """Load skin ID mapping from file
         
         Returns:
@@ -65,17 +82,23 @@ class SkinMapping:
             )
             return False
         
-        self.skin_id_mapping.clear()
-        self.skin_id_original_name_mapping.clear()
+        if not isinstance(data, dict):
+            log.error("Invalid name table %s", mapping_path)
+            return False
+        if language == "zh":
+            try:
+                data.update(local_names.additions(get_user_data_dir()))
+            except (ValueError, OSError) as exc:
+                log.warning("Local Chinese names unavailable, using original table: %s", exc)
         for skin_id_str, name in data.items():
             try:
                 skin_id = int(skin_id_str)
             except (TypeError, ValueError):
                 continue
-            original_name = (name or "").strip()
+            original_name = name.strip() if isinstance(name, str) else ""
             normalized = original_name.lower()
-            if normalized and normalized not in self.skin_id_mapping:
-                self.skin_id_mapping[normalized] = skin_id
+            if normalized:
+                self.skin_id_mapping.setdefault(normalized, skin_id)
                 self.skin_id_name_mapping[skin_id] = normalized
                 self.skin_id_original_name_mapping[skin_id] = original_name  # Store original case
         
@@ -96,41 +119,22 @@ class SkinMapping:
         Returns:
             Skin ID if found, None otherwise
         """
-        if not self.skin_mapping_loaded:
-            if not self.load_mapping():
+        with self._lock:
+            if self._loaded_key != self._key() and not self.load_mapping():
                 return None
-        
-        normalized = skin_name.strip().lower()
-        if normalized in self.skin_id_mapping:
-            return self.skin_id_mapping[normalized]
+            return self.skin_id_mapping.get(skin_name.strip().lower())
 
-        # No partial matching: names are in skin ID order, so a substring match
-        # picks short base names first ("Dimension Breaker Jinx" -> "Sion")
-        return None
     def find_skin_name_by_skin_id(self, skin_id: int) -> Optional[str]:
-        """Find skin name by id using mapping
-
-        Args:
-            skin_id: Skin id to look up
-
-        Returns:
-            Skin name with original case if found, None otherwise
-        """
-        if not self.skin_mapping_loaded:
-            if not self.load_mapping():
+        """Look up by ID without discarding IDs that share a localized name."""
+        with self._lock:
+            if self._loaded_key != self._key() and not self.load_mapping():
                 return None
-
-        # Return original name with proper case
-        if skin_id in self.skin_id_original_name_mapping:
-            return self.skin_id_original_name_mapping[skin_id]
-        # Fallback to normalized name if original not available (for backward compatibility)
-        if skin_id in self.skin_id_name_mapping:
-            return self.skin_id_name_mapping[skin_id]
-        return None
+            return self.skin_id_original_name_mapping.get(skin_id)
 
     def clear(self) -> None:
-        """Clear mapping cache"""
-        self.skin_mapping_loaded = False
-        self.skin_id_mapping.clear()
-        self.skin_id_original_name_mapping.clear()
-
+        with self._lock:
+            self._loaded_key = None
+            self.skin_mapping_loaded = False
+            self.skin_id_mapping.clear()
+            self.skin_id_name_mapping.clear()
+            self.skin_id_original_name_mapping.clear()

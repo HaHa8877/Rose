@@ -1,11 +1,13 @@
-"""Offline tests use only temporary data and synthetic Rose logs."""
+"""Offline tests use only temporary data."""
+import contextlib
+import io
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.rose_data import assistant, backup, paths, skins, sources, state
+from tools.rose_data import cli, backup, paths, skins, sources, state
 
 
 class AssistantTests(unittest.TestCase):
@@ -31,7 +33,8 @@ class AssistantTests(unittest.TestCase):
         self.table.write_bytes(b'{"1001":"old"}')
 
     def run_cli(self, *args):
-        return assistant.invoke(*args)[0]
+        with contextlib.redirect_stdout(io.StringIO()):
+            return cli.main(list(args))
 
     def update(self):
         return self.run_cli("refresh", "--locale", "zh_CN")
@@ -43,8 +46,8 @@ class AssistantTests(unittest.TestCase):
         self.assertFalse(self.ctx.backup_root.exists())
         self.assertEqual(self.table.read_bytes(), before)
         self.assertEqual(self.update(), 0)
-        self.assertEqual(assistant.skin_name(self.ctx, 805008), "测试炫彩")
-        self.assertEqual(assistant.skin_name(self.ctx, 1001), "old")
+        self.assertEqual(skins.load_local(self.table)[805008], "测试炫彩")
+        self.assertEqual(skins.load_local(self.table)[1001], "old")
         self.assertEqual(self.run_cli("rollback", "--tables-only"), 0)
         self.assertEqual(self.table.read_bytes(), before)
         with patch.object(sources, "_request", return_value=(304, "new", b"")):
@@ -97,29 +100,6 @@ class AssistantTests(unittest.TestCase):
                 backup.begin(self.ctx.backup_root).add(self.table)
         self.assertEqual(state.latest_batch(self.ctx.backup_root), committed)
         self.assertEqual(self.run_cli("rollback", "--tables-only"), 0)
-
-    def test_log_events(self):
-        log = self.root / "rose_1.log"
-        event = b"[INJECT] Starting injection: chroma_805008"
-        log.write_bytes(event + b"\r\n")
-        reader = assistant.SelectionReader(self.root)
-        self.assertIsNone(reader.poll())
-        with log.open("ab") as out:
-            out.write(b"preview skin_1234\n" + event)
-        self.assertIsNone(reader.poll())
-        with log.open("ab") as out:
-            out.write(b"\r\n")
-        self.assertEqual(reader.poll(), 805008)
-        self.assertIsNone(reader.poll())
-        new_log = self.root / "rose_2.log"
-        new_log.write_bytes(b"[INJECT] Starting injection: skin_1234\n")
-        os.utime(new_log, (reader.started+2, reader.started+2))
-        self.assertEqual(reader.poll(), 1234)
-        self.assertEqual(assistant.skin_name(self.ctx, 1234), "皮肤 ID 1234")
-        with new_log.open("ab") as out:
-            out.write(b"[INJECT] Owned skin/chroma verified: 1001\n")
-        os.utime(new_log, (reader.started+3, reader.started+3))
-        self.assertEqual(reader.poll(), 1001)
 
     def test_running_game_prevents_write(self):
         with patch.object(state, "game_running", return_value="Rose.exe"):

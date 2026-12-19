@@ -111,4 +111,4 @@ Rose is not endorsed by or affiliated with Riot Games. Riot Games and all relate
 
 本分支采用官方主程序与插件，保留独立的数据维护工具和旧版资料。原有定制运行方式请查阅 `cslol-bridge` 分支。旧版安装步骤不适用于本分支。
 
-[独立更新助手使用说明](docs/Rose更新助手.md)
+[托盘更新与名称管理说明](docs/Rose更新助手.md)

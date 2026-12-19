@@ -88,10 +88,10 @@ def _confirm_update(dialog: UpdateDialog, remote_version: str, local_version: st
     dialog.pump_messages()
 
     message = (
-        f"A new version of Rose is available.\n\n"
-        f"Current version: {local_version}\n"
-        f"New version: {remote_version}\n\n"
-        "Do you want to download and install it now?"
+        f"发现 Rose 上游新版本。\n\n"
+        f"当前版本 {local_version}\n"
+        f"上游版本 {remote_version}\n\n"
+        "安装上游程序会覆盖本地集成的名称管理功能。\n保留集成版请选择“否”。是否继续安装上游版本？"
     )
     result = user32.MessageBoxW(
         dialog.hwnd or None,

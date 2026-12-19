@@ -98,6 +98,12 @@ else:
 
 # Hidden imports - modules PyInstaller might not detect
 hiddenimports = [
+    # NumPy 2.5 imports these modules from its compiled extension at startup.
+    'numpy._core._exceptions',
+    'numpy._core._type_aliases',
+    'numpy._core._internal',
+    'numpy._core._dtype',
+    'numpy._core._methods',
     # Main package modules
     'main',
     'main.setup',
@@ -400,14 +406,14 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,  # Don't use UPX (can cause issues)
-    console=False,  # No console window
+    console=os.environ.get("ROSE_UI_TEST_BUILD") == "1",  # No console window
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
     icon='assets/icon.ico',
-    uac_admin=True,  # Request admin rights (required for injection)
+    uac_admin=os.environ.get("ROSE_UI_TEST_BUILD") != "1",  # Normal release keeps its original manifest
 )
 
 coll = COLLECT(
