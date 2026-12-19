@@ -20,3 +20,14 @@
 - 测试构建没有随包的组队中继地址。保留原版组队功能入口，缺少有效配置时不能联网组队。
 - 现有 Rose 和旧助手不会被自动关闭或卸载。测试包未签名，未在真实对局中验证。
 - [010 规格及验收](../specs/010-integrate-rose-updates/spec.md)
+
+## Local 011 安装包
+
+双击 Rose-1.6.3-local011-x64.msi，以管理员权限安装到 Program Files 下的 Rose Local 011。安装程序只创建开始菜单入口，不自动运行。退出旧版后，在开始菜单中启动 Rose Local 011。可在 Windows 已安装的应用中单独卸载。此构建仅在打包自检中运行离线文字表样例，原生加载卡片仍待验证与接入。
+
+在已准备好依赖的 Windows x64 Python 3.12 仓库中，指定一个新的输出目录即可重新构建。每次构建生成独立产品标识，重新安装同名构建前请先卸载旧的 Local 011。
+
+```powershell
+.\scripts\build_local_rose.ps1 -Output D:\cslol\_pack\Rose-011
+.\build\venv010\Scripts\python.exe scripts\build_local_msi.py D:\cslol\_pack\Rose-011
+```

@@ -299,6 +299,13 @@ class WindowHost:
 def self_test():
     """Exercise the real view without starting the game client or editing user data."""
     import tempfile
+    import struct
+    from tools.rose_data.loading_preview import preview_name, _key
+    hero = _key("game_character_displayname_riven")
+    skin = _key("game_character_skin_displayname_riven_16")
+    sample = struct.pack("<4sIQQ", b"RST\x05", 2, hero, skin | (2 << 38)) + b"A\0B\0"
+    if struct.unpack_from("<Q", preview_name(sample, "Riven", 16), 8)[0] != hero | (2 << 38):
+        return 3
     import numpy  # Exercise the bundled numerical dependency before opening any UI.
     with tempfile.TemporaryDirectory() as directory:
         home = Path(directory)
